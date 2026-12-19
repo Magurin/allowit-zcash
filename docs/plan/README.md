@@ -6,7 +6,7 @@ here is pushed there, no task is logged there, and no organization repository is
 **Status on 2026-12-18.** The first version works on Custody T and on Custody Z, on Regtest:
 
 - Done: S0, S1 (transparent recipient), S3 (as unit tests), S4, Z1, Z3, Z4 (without sign-in), Z5, Z6, Z7, Z8,
-  Z9, and Z10 on Regtest: nine scenarios plus a host restart, [recorded](../scenarios/2026-12-20-regtest.md).
+  Z9, and Z10 on Regtest: nine scenarios plus a host restart, [recorded](../scenarios/2026-12-17-regtest.md).
   See [the architecture](../architecture.md) and [the S0/S1 report](../spikes/S0-S1.md).
 - Changed from this plan: D1 went to no dependency on `allowit-core` (the owner's rule: nothing tied to the
   organization), so Z2's looped Core tests do not apply; the model has its own policy crate with the same rule
@@ -17,14 +17,14 @@ here is pushed there, no task is logged there, and no organization repository is
 - 2026-12-18: Z11 done ([plan](Z11.md), steps Z11.1–Z11.8): Custody Z wallets (Orchard, spend key split 2-of-2
   with FROST between agent and server, the owner alone with the whole key) in the shielded crate, the host, `azc`
   and the console. Scenarios 1, 2, 3 and 8 pass on Custody Z wallets
-  ([record](../scenarios/2026-12-20-regtest-custody-z.md)); the eleven Custody T scenarios still pass
-  ([record](../scenarios/2026-12-20-regtest.md), rerun the same day). See the Custody Z section of
+  ([record](../scenarios/2026-12-18-regtest-custody-z.md)); the eleven Custody T scenarios still pass
+  ([record](../scenarios/2026-12-17-regtest.md), rerun the same day). See the Custody Z section of
   [the architecture](../architecture.md).
 - 2026-12-18, later: Z11.9 done: a Custody Z wallet pays an Orchard-only unified address, with the request binding
   in the encrypted memo; the signers read the payment from the note plaintext the PCZT discloses; the host and `azc`
   compare destinations in canonical form; the seller (`--shielded`) offers a shielded pay-to and redeems by
   decrypting the transaction. Scenario Z9 pays a report to the seller's shielded address: nothing transparent on the
-  chain ([record](../scenarios/2026-12-20-regtest-custody-z.md)).
+  chain ([record](../scenarios/2026-12-18-regtest-custody-z.md)).
 - Not done: a shielded recipient in S1, and the testnet run itself.
 
 The sections below are the plan as written before the code.

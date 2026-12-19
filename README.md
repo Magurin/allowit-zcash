@@ -2,7 +2,8 @@
 
 Wallets for AI agents that pay within the owner's rules. An agent pays sellers and swaps on its own; a server
 co-signs only what the owner's policy allows; the owner alone can always pause, withdraw and close. On Zcash the
-wallet can be shielded: a FROST-split Orchard key whose payments to shielded addresses show only the fee on the chain.
+wallet can be shielded: a FROST-split Orchard key whose payments to shielded addresses show only the fee and the number
+of Orchard actions on the chain.
 
 Everything below runs on a local Zcash Regtest network (Zebra 8.0.1) with test keys only.
 
@@ -50,10 +51,10 @@ held for the owner. The owner's own key can always take the funds back without t
 - Eleven Custody T scenarios pass: a paid report over HTTP 402, a transfer, denied requests, a held request answered
   by the owner, pause and resume, a parameter update that keeps the usage, a lost payment with a proven lapse and a
   replacement, a stop while a payment is in flight then close, single-key spends refused by the node, a host restart
-  between retaining and sending, and swaps against the mock venue ([record of 2026-12-17](docs/scenarios/2026-12-20-regtest.md)).
+  between retaining and sending, and swaps against the mock venue ([record of 2026-12-20](docs/scenarios/2026-12-20-regtest.md)).
 - Custody Z: scenarios 1, 2, 3 and 8 pass on shielded wallets, and Z9 pays a report to the seller's shielded address
   with the binding in the encrypted memo; the chain shows no transparent input or output
-  ([record of 2026-12-18](docs/scenarios/2026-12-20-regtest-custody-z.md)).
+  ([record of 2026-12-20](docs/scenarios/2026-12-20-regtest-custody-z.md)).
 - A seven-act narrated demo (`localnet/demo.ps1`) ends with "All checks passed"
   ([run of 2026-12-18](docs/demo/run-2026-12-18.md)), and an owner console in the browser (`azc console`).
 
@@ -66,8 +67,8 @@ delivers once. From a Custody Z wallet the same purchase is fully shielded.
 
 **Why Zcash.** Agents that pay leak their business on a transparent chain. Zcash's Orchard pool hides the recipient,
 the amount and the memo, and the seller still verifies its payment with its viewing key. Zcash also needs no smart
-contract for the custody part: the 2-of-2 is enforced by consensus (a P2SH script, or a RedPallas signature that only
-both FROST shares together can produce).
+contract for the custody part: consensus checks the 2-of-2 (Custody T: a P2SH script; Custody Z: one RedPallas
+signature, which only both FROST shares together can produce, a property of the unaudited FROST split).
 
 **Tools, libraries and services.**
 
@@ -92,7 +93,8 @@ NU6.3). No mainnet.
 
 **Guarantees: what comes from Zcash and what does not.** Full table in [the security model](docs/security.md#4-what-zcash-consensus-guarantees-and-what-only-the-host-enforces).
 
-- From Zcash consensus: the agent alone and the server alone cannot spend (the node refuses them); the owner alone can
+- From Zcash consensus: the agent alone and the server alone cannot spend (the node refuses them; for Custody Z this
+  also rests on the unaudited FROST split); the owner alone can
   always spend; no coin or note is spent twice; a payment cannot be mined after its expiry height; the balance bounds
   every loss; a shielded payment hides its recipient, amount and memo.
 - From the app (the host) only: the spending policy, the limits, the decisions, pause, resume and close. Zcash does
@@ -313,9 +315,12 @@ set ([spike S2](docs/spikes/S2-custody-z.md)).
 
 ## 7. Existing work & AI assistance
 
-**Pre-event work.** The whole project was built on 17–19 December 2026, before the event; the event allows prior
-work. The repository's history starts with two commits dated 20 December 2026 (00:07, UTC+5); the plan, the spike
-reports and the scenario records under `docs/` carry the dates of the work itself.
+**Pre-event work.** Most of the project was built on 17–18 December 2026, before the event opened on 19 December;
+the event allows prior work. Done during the event (19–20 December): the switch to the Zcash Foundation's FROST
+ciphersuite, the console's on-chain privacy panel, the threat model, this README, the narrated video and the
+re-recorded scenario runs. The repository's history starts with a single import commit dated 20 December 2026
+(00:07, UTC+5), so it does not show the earlier steps; the plan, the spike reports and the scenario records under
+`docs/` carry the dates of the work itself.
 
 **Contributions.** Magurin designed, directed and reviewed all of it. The flow follows the Allowit white paper and
 the rule names of Allowit Core; no Allowit code is copied or used as a dependency (decision D1 in
@@ -345,7 +350,7 @@ larger changes before they were kept.
 - **Repository:** https://github.com/Magurin/allowit-zcash
 - **Version:** the commit hash given in the submission form.
 - **Demo video:** [docs/demo/video/allowit-zcash-owner-flow.mp4](docs/demo/video/allowit-zcash-owner-flow.mp4)
-  (about 3 minutes, captions, no audio; [how it is made](docs/demo/video/README.md)) · [TODO: Telegram video post link]
+  (2:54, captions and a synthesized English voice-over; [script](docs/demo/video/narration.md), [how it is made](docs/demo/video/README.md)) · [TODO: Telegram video post link]
 - **App URL:** Not applicable: the project runs locally against a local Regtest node; there is no hosted deployment.
 
 ## Documents

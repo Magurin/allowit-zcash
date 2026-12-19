@@ -7,7 +7,7 @@
 # -Network testnet: the host and the seller on the public testnet (the node from
 # localnet/testnet.ps1), with their data in localnet/data/testnet; the seller without a shielded
 # pay-to (Custody Z is not served on the testnet).
-# Runs under Windows PowerShell 5.1 and PowerShell 7 (pwsh) on Windows, Linux and macOS.
+# Written for Windows PowerShell 5.1 and PowerShell 7 (pwsh); run on Windows only so far (Linux and macOS untested).
 param(
     [Parameter(Position = 0)][ValidateSet('start', 'stop', 'status')][string]$Action = 'start',
     [switch]$Faults,

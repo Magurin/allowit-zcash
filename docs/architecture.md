@@ -111,6 +111,11 @@ owner's root key; the session (a bearer token, one hour, kept in memory) opens t
   the host's clock, verified against the wallet's agent key. A proof that does not hold is refused (401/403), not
   read as anonymous. `azc` sends it on the agent's reads (`HostClient::as_agent`; `azc status --agent|--owner`), the
   console reads with the owner's session. The read reconciles the operation with the ledger only.
+- `GET /requests/{id}/chain-view`: what the chain shows of the request's transaction, read from the node
+  (`getrawtransaction` verbose 1) and reduced by `crates/host/src/chainview.rs` to rows marked public or hidden
+  (paying wallet, recipient, amount, change, fee, request binding, shielded part). Only the wallet owner's session
+  opens it: no session or the agent's proof alone is 401, another owner's session 403. The host checks the session
+  under its lock and reads the node after releasing it. The console shows it as "On chain".
 - `POST /requests/{id}/sign` and `/frost` need the same agent proof (`401 agent_proof_required`), on top of the
   signatures, which a stranger could not make anyway.
 
@@ -214,7 +219,7 @@ the end of the next quote. No call ever goes to the real 1Click.
 
 A Custody Z wallet keeps its funds in the Orchard pool. Its id is the Orchard-only unified address
 (`uregtest1…`) of its full viewing key. Plan: [Z11](plan/Z11.md); spike: [S2](spikes/S2-custody-z.md); record:
-[2026-12-18](scenarios/2026-12-20-regtest-custody-z.md).
+[2026-12-20](scenarios/2026-12-20-regtest-custody-z.md).
 
 ### Keys
 

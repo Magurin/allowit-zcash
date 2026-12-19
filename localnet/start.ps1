@@ -9,7 +9,7 @@
 # start while the testnet node allowit-zcash-zebra-testnet of localnet/testnet.ps1 runs. Stop
 # that one first (./localnet/testnet.ps1 -Stop).
 #
-# Runs under Windows PowerShell 5.1 and PowerShell 7 (pwsh) on Windows, Linux and macOS.
+# Written for Windows PowerShell 5.1 and PowerShell 7 (pwsh); run on Windows only so far (Linux and macOS untested).
 
 param([switch]$Reset)
 $ErrorActionPreference = 'Stop'

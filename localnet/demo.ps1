@@ -7,7 +7,7 @@
 #   ./localnet/demo.ps1 -NoColor -Record <file>  plain output, also written to <file> (UTF-8)
 #   ./localnet/demo.ps1 -KeepRunning             leave the services up (for the owner console)
 # Any other arguments go to azc-demo as they are (see `target/debug/azc-demo --help`).
-# Runs under Windows PowerShell 5.1 and PowerShell 7 (pwsh) on Windows, Linux and macOS.
+# Written for Windows PowerShell 5.1 and PowerShell 7 (pwsh); run on Windows only so far (Linux and macOS untested).
 #
 # It checks Docker and the Regtest node (starts it with start.ps1 when it is not running; refuses
 # while the testnet node runs), stops the services, builds, starts them with fresh state

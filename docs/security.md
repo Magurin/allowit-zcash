@@ -6,8 +6,8 @@ model runs on Zcash Regtest with test keys only; nothing here is audited.
 
 Records cited:
 
-- **T-n**: scenario n of the [Custody T record of 2026-12-17](scenarios/2026-12-20-regtest.md).
-- **Z-n**: scenario n of the [Custody Z record of 2026-12-18](scenarios/2026-12-20-regtest-custody-z.md).
+- **T-n**: scenario n of the [Custody T record of 2026-12-20](scenarios/2026-12-20-regtest.md).
+- **Z-n**: scenario n of the [Custody Z record of 2026-12-20](scenarios/2026-12-20-regtest-custody-z.md).
 - **S2**: the [Custody Z spike](spikes/S2-custody-z.md); **S0/S1**: the [node and wallet spike](spikes/S0-S1.md).
 - **Demo**: the [demo run of 2026-12-18](demo/run-2026-12-18.md).
 
@@ -83,7 +83,7 @@ the report's text (T-3 and Z-3 run a report with an injection line; Demo act 3).
 
 | Property | Enforced by | Notes |
 | --- | --- | --- |
-| Agent alone or server alone cannot spend | **Zcash consensus** (script / RedPallas signature check) | T-9, S2 |
+| Agent alone or server alone cannot spend | Custody T: **Zcash consensus** (the script). Custody Z: consensus checks one RedPallas signature; that one share cannot make it rests on the FROST split, which is unaudited (W1) | T-9, S2 |
 | The owner alone can always spend | **Zcash consensus** | T-8, Z-8; needs only the node |
 | A spent coin or note cannot be spent again | **Zcash consensus** | The basis of the proven lapse (section 7) |
 | A payment cannot be mined after its expiry height | **Zcash consensus** (ZIP 203 `nExpiryHeight`) | Expiry: tip + 20 blocks on Regtest |
@@ -169,7 +169,8 @@ and that the two verifying shares interpolate to `ak` before it stores the share
 
 ### Owner sign-in and sessions
 
-The owner's reads (held questions, wallet list, the full wallet view, the full request) need a session. The owner
+The owner's reads (held questions, wallet list, the full wallet view, the full request, a request's chain view) need
+a session. The owner
 signs a one-use challenge that names the host's server key and the owner's root key; a challenge is valid for 300 s
 and the host keeps at most 1,000 open ones. The session is a bearer token kept in the host's memory for one hour
 (`crates/host/src/engine.rs`: `CHALLENGE_SECONDS`, `SESSION_SECONDS`). `azc` and the console check the challenge's
@@ -194,7 +195,7 @@ other web pages on the same machine:
 - Every page carries a Content Security Policy: `default-src 'none'`, scripts and styles inline only, fonts and
   connections to itself only, `base-uri 'none'`, `form-action 'none'`, `frame-ancestors 'none'`.
 - It passes only read endpoints of the host through (`/info`, `/health`, `/held`, `/wallets`, `/wallets/{address}`,
-  `/requests/{id}`).
+  `/requests/{id}`, `/requests/{id}/chain-view`).
 
 ### Policy sources
 

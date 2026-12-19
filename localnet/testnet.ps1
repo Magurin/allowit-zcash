@@ -10,7 +10,7 @@
 # Stop that one first (docker stop allowit-zcash-zebra) and start it again later with
 # localnet/start.ps1. A first sync takes hours and tens of GB of disk.
 #
-# Runs under Windows PowerShell 5.1 and PowerShell 7 (pwsh) on Windows, Linux and macOS.
+# Written for Windows PowerShell 5.1 and PowerShell 7 (pwsh); run on Windows only so far (Linux and macOS untested).
 
 param([switch]$Wait, [switch]$Status, [switch]$Stop)
 $ErrorActionPreference = 'Stop'

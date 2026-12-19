@@ -1,6 +1,6 @@
 # Repository rules
 
-- This repository is private and belongs to the owner's personal account. It is separate from the `allowit-hq`
+- This repository belongs to the owner's personal account. It is separate from the `allowit-hq`
   organization: add no remote, submodule or pull request there, log no task there and change no repository there.
 - The work follows [the plan](docs/plan/README.md). Spikes come before design. A spike leaves a report under
   `docs/spikes/` with commands, transaction ids and versions.

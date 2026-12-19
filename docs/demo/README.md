@@ -2,9 +2,9 @@
 
 Track: **Payments & Commerce**. One command runs a narrated, curated demo on a live local Zcash network (Zebra
 Regtest): seven acts, each with a title, why it matters, what happens and the proof (txids, statuses, limits spent and
-left, a line from the node). The [run of 2026-12-18](run-2026-12-18.md) is the reference output.
+left, a line from the node). The [run of 2026-12-18](run-2026-12-18.md) is the reference output; a re-run on 2026-12-20, after the switch to the Zcash Foundation's FROST ciphersuite, also ended with "All checks passed" (30 s).
 
-Video of the owner's flow in the owner console (about 3 minutes, captions, no audio): [allowit-zcash-owner-flow.mp4](video/allowit-zcash-owner-flow.mp4) ([how it is made](video/README.md)).
+Video of the owner's flow in the owner console (2:54, captions and a synthesized English voice-over): [allowit-zcash-owner-flow.mp4](video/allowit-zcash-owner-flow.mp4) ([how it is made](video/README.md)).
 
 ```powershell
 ./localnet/demo.ps1              # the whole demo (20–45 s), then a summary table
