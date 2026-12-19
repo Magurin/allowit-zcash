@@ -1,0 +1,1384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Allowit owner console</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 64 64%27%3E%3Crect width=%2764%27 height=%2764%27 rx=%2712%27 fill=%27%23FAFAF7%27/%3E%3Cpath d=%27M10 23H25C33 23 31 14 39 14H54M10 42H25C33 42 31 33 39 33H54%27 stroke=%27%23111110%27 stroke-width=%275%27 fill=%27none%27/%3E%3Cpath d=%27M10 32H26C34 32 33 23 41 23H54%27 stroke=%27%23F34632%27 stroke-width=%273%27 fill=%27none%27/%3E%3C/svg%3E">
+<style>
+  /* The look of the Allowit app (app.allowit.xyz, DESIGN.md): paper and ink, hairline rules, pill controls,
+     mono for every value, a light glass layer on panels and controls, one red for the trace and danger. */
+  @font-face { font-family: 'Manrope'; font-style: normal; font-weight: 200 800; font-display: swap; src: url('/fonts/manrope.woff2') format('woff2'); }
+  @font-face { font-family: 'IBM Plex Mono'; font-style: normal; font-weight: 400; font-display: swap; src: url('/fonts/ibm-plex-mono.woff2') format('woff2'); }
+
+  :root {
+    --field: #fafaf7; --ink: #111110; --muted: #64645f;
+    --rule: rgba(17, 17, 16, 0.16); --rule-strong: rgba(17, 17, 16, 0.24);
+    --wash: rgba(17, 17, 16, 0.05); --wash-2: rgba(17, 17, 16, 0.09);
+    --trace: #f34632; --red-text: #ba2d22; --ready-status: #157a4b;
+    --line: rgba(17, 17, 16, 0.3); --focus: rgba(17, 17, 16, 0.60); --on-ink: #fafaf7;
+    --syntax-type: #0f5c63; --syntax-string: #7a4b00;
+    --sans: 'Manrope', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    --gutter: clamp(16px, 4vw, 40px); --control: 40px; --radius: 12px; --top: 52px;
+    --g-radius: 18px; --g-radius-control: 10px;
+    --g-line: rgba(17, 17, 16, 0.08); --g-line-strong: rgba(17, 17, 16, 0.25); --g-hi: rgba(255, 255, 255, 0.92);
+    --g-panel: linear-gradient(180deg, rgba(255, 255, 255, 0.8), rgba(255, 255, 255, 0.5));
+    --g-panel-shadow: inset 0 1px 0 var(--g-hi), 0 1px 2px rgba(17, 17, 16, 0.04), 0 18px 44px -30px rgba(17, 17, 16, 0.3);
+    --g-btn: linear-gradient(180deg, rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.55));
+    --g-btn-hover: linear-gradient(180deg, rgba(255, 255, 255, 1), rgba(255, 255, 255, 0.7));
+    --g-btn-shadow: inset 0 1px 0 var(--g-hi), 0 1px 2px rgba(17, 17, 16, 0.07), 0 6px 14px -10px rgba(17, 17, 16, 0.32);
+    --g-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0) 60%);
+    --g-sheen-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 1px 2px rgba(17, 17, 16, 0.12), 0 8px 18px -12px rgba(17, 17, 16, 0.5);
+    --g-field: rgba(255, 255, 255, 0.72); --g-well: rgba(17, 17, 16, 0.035); --g-well-shadow: inset 0 1px 2px rgba(17, 17, 16, 0.06);
+    --g-bar: rgba(250, 250, 247, 0.92);
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme='light']) {
+      --field: #111110; --ink: #fafaf7; --muted: #a1a19a;
+      --rule: rgba(250, 250, 247, 0.18); --rule-strong: rgba(250, 250, 247, 0.26);
+      --wash: rgba(250, 250, 247, 0.07); --wash-2: rgba(250, 250, 247, 0.12);
+      --red-text: #f34632; --ready-status: #b9f36a; --line: rgba(250, 250, 247, 0.32); --focus: rgba(250, 250, 247, 0.58); --on-ink: #111110;
+      --syntax-type: #7fd1d9; --syntax-string: #e4c27a;
+      --g-line: rgba(250, 250, 247, 0.1); --g-line-strong: rgba(250, 250, 247, 0.28); --g-hi: rgba(255, 255, 255, 0.07);
+      --g-panel: linear-gradient(180deg, rgba(250, 250, 247, 0.06), rgba(250, 250, 247, 0.025));
+      --g-panel-shadow: inset 0 1px 0 var(--g-hi), 0 1px 2px rgba(0, 0, 0, 0.3), 0 18px 44px -28px rgba(0, 0, 0, 0.75);
+      --g-btn: linear-gradient(180deg, rgba(250, 250, 247, 0.1), rgba(250, 250, 247, 0.04));
+      --g-btn-hover: linear-gradient(180deg, rgba(250, 250, 247, 0.15), rgba(250, 250, 247, 0.07));
+      --g-btn-shadow: inset 0 1px 0 var(--g-hi), 0 1px 2px rgba(0, 0, 0, 0.35), 0 6px 14px -10px rgba(0, 0, 0, 0.7);
+      --g-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0) 60%);
+      --g-sheen-shadow: inset 0 -1px 0 rgba(17, 17, 16, 0.18), 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 18px -12px rgba(0, 0, 0, 0.8);
+      --g-field: rgba(250, 250, 247, 0.04); --g-well: rgba(250, 250, 247, 0.04); --g-well-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+      --g-bar: rgba(17, 17, 16, 0.92);
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme='dark'] {
+    --field: #111110; --ink: #fafaf7; --muted: #a1a19a;
+    --rule: rgba(250, 250, 247, 0.18); --rule-strong: rgba(250, 250, 247, 0.26);
+    --wash: rgba(250, 250, 247, 0.07); --wash-2: rgba(250, 250, 247, 0.12);
+    --red-text: #f34632; --ready-status: #b9f36a; --line: rgba(250, 250, 247, 0.32); --focus: rgba(250, 250, 247, 0.58); --on-ink: #111110;
+    --syntax-type: #7fd1d9; --syntax-string: #e4c27a;
+    --g-line: rgba(250, 250, 247, 0.1); --g-line-strong: rgba(250, 250, 247, 0.28); --g-hi: rgba(255, 255, 255, 0.07);
+    --g-panel: linear-gradient(180deg, rgba(250, 250, 247, 0.06), rgba(250, 250, 247, 0.025));
+    --g-panel-shadow: inset 0 1px 0 var(--g-hi), 0 1px 2px rgba(0, 0, 0, 0.3), 0 18px 44px -28px rgba(0, 0, 0, 0.75);
+    --g-btn: linear-gradient(180deg, rgba(250, 250, 247, 0.1), rgba(250, 250, 247, 0.04));
+    --g-btn-hover: linear-gradient(180deg, rgba(250, 250, 247, 0.15), rgba(250, 250, 247, 0.07));
+    --g-btn-shadow: inset 0 1px 0 var(--g-hi), 0 1px 2px rgba(0, 0, 0, 0.35), 0 6px 14px -10px rgba(0, 0, 0, 0.7);
+    --g-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0) 60%);
+    --g-sheen-shadow: inset 0 -1px 0 rgba(17, 17, 16, 0.18), 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 18px -12px rgba(0, 0, 0, 0.8);
+    --g-field: rgba(250, 250, 247, 0.04); --g-well: rgba(250, 250, 247, 0.04); --g-well-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+    --g-bar: rgba(17, 17, 16, 0.92);
+    color-scheme: dark;
+  }
+
+  /* Base */
+  *, *::before, *::after { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; scroll-padding-top: calc(var(--top) + 16px); background: var(--field); }
+  body { margin: 0; font-family: var(--sans); font-size: 16px; line-height: 1.5; color: var(--ink); background: var(--field); font-feature-settings: 'tnum' 1; }
+  h1, h2, h3, p, ul, ol, dl, dd, pre { margin: 0; }
+  ul, ol { padding: 0; list-style: none; }
+  a { color: inherit; text-underline-offset: 0.16em; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button:not(:disabled) { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  svg { display: block; flex: none; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+  .mono, .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .muted { color: var(--muted); }
+  .small { font-size: 14px; }
+  .hint { font-size: 12px; line-height: 1.6; color: var(--muted); }
+  .empty { color: var(--muted); font-size: 14px; }
+
+  /* Shell: fixed top bar, sidebar of wallets, main column */
+  .shell { min-height: 100dvh; display: flex; flex-direction: column; padding-top: var(--top); }
+  .top { position: fixed; inset: 0 0 auto; z-index: 40; background: var(--g-bar); border-bottom: 1px solid var(--rule);
+    -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4); }
+  .top-inner { margin: 0 auto; padding: 0 clamp(24px, 4vw, 48px); min-height: var(--top); display: grid; grid-template-columns: auto 1fr auto;
+    grid-template-areas: 'mark note aside'; column-gap: 28px; align-items: center; }
+  .wordmark { grid-area: mark; display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 19px; letter-spacing: -0.02em; line-height: 1; padding: 4px 0; }
+  .net { grid-area: note; display: flex; align-items: center; gap: 10px; font-size: 13px; line-height: 1.3; min-width: 0; }
+  .net-pill { display: inline-flex; align-items: center; gap: 8px; min-height: 30px; padding: 3px 12px 3px 9px; border: 1px solid var(--g-line-strong); border-radius: 999px;
+    background-color: var(--g-field); box-shadow: inset 0 1px 0 var(--g-hi); font-weight: 500; white-space: nowrap; }
+  .net-pill .trace-bar { width: 2px; height: 14px; background: var(--trace); border-radius: 1px; }
+  .top-aside { grid-area: aside; display: flex; align-items: center; justify-content: flex-end; gap: 14px; font-size: 13px; }
+  .top-fact { color: var(--muted); white-space: nowrap; }
+  .top-fact b { color: var(--ink); font-weight: 400; }
+  .top-status { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); white-space: nowrap; max-width: 320px; overflow: hidden; text-overflow: ellipsis; }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ready-status); }
+  .dot.bad { background: var(--trace); }
+  .theme { display: inline-flex; border: 1px solid var(--g-line-strong); border-radius: 50%; background-image: var(--g-btn); box-shadow: var(--g-btn-shadow); }
+  .theme button { width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 50%; background: transparent; color: var(--muted); }
+  .theme button:hover { color: var(--ink); background: var(--wash); }
+  .session { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 13px; white-space: nowrap; }
+
+  .workspace { display: grid; grid-template-columns: 220px minmax(0, 1fr); flex: 1; }
+  .policy-nav { padding: 20px 12px; position: sticky; top: var(--top); height: calc(100dvh - var(--top)); overflow-y: auto; box-shadow: inset -1px 0 0 var(--g-line);
+    display: flex; flex-direction: column; }
+  .policy-nav-heading { display: flex; align-items: center; justify-content: space-between; padding: 0 10px 12px; font-weight: 600; }
+  .policy-nav-heading .count { color: var(--muted); font-weight: 400; font-size: 13px; }
+  .policy-nav ul { display: grid; gap: 2px; }
+  .policy-nav-item { width: 100%; text-align: left; border: 0; border-radius: 5px; padding: 9px 10px; display: grid; gap: 4px; background: transparent; color: var(--ink); }
+  .policy-nav-item:hover, .policy-nav-item.selected { background: var(--wash); }
+  .policy-nav-title { line-height: 1.45; font-size: 13px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .policy-nav-addr { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+  .policy-nav-meta { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11px; flex-wrap: wrap; }
+  .policy-nav-meta .wait { color: var(--red-text); font-weight: 600; margin-left: auto; }
+  .status-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--muted); }
+  .state-active { background: var(--ready-status); }
+  .state-paused { background: transparent; border: 1px solid var(--muted); }
+  .state-closed { border-radius: 1px; }
+  .nav-foot { margin-top: auto; padding: 16px 10px 0; font-size: 11px; line-height: 1.6; color: var(--muted); overflow-wrap: anywhere; }
+  .nav-foot .mono { color: var(--ink); }
+
+  .main { min-width: 0; width: 100%; padding: 30px var(--gutter) 96px; }
+  @media (min-width: 1200px) { .main { padding: 30px; } }
+
+  /* Notices: a red rule for failures, a quieter rule for confirmations. */
+  /* A confirmation stays in view while the owner works further down the page. */
+  #msg.show { position: sticky; top: var(--top); z-index: 30; background: var(--field); }
+  .banner { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; padding: 12px 0 14px; border-top: 2px solid var(--red-text); margin-bottom: 20px; }
+  .banner > svg { margin-top: 3px; color: var(--red-text); }
+  .banner-notice { border-top-color: var(--line); }
+  .banner-notice > svg { color: var(--muted); }
+  .banner-text { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .banner-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+  #msg:not(.show) { display: none; }
+
+  /* Type */
+  .title { font-size: 24px; line-height: 1.25; font-weight: 600; letter-spacing: -0.01em; }
+  .section-title { font-size: 18px; line-height: 1.3; font-weight: 600; margin-bottom: 12px; }
+  .sub-title { font-size: 15px; font-weight: 600; margin: 22px 0 10px; }
+
+  /* Buttons */
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--control); padding: 0 16px; border: 1px solid var(--g-line-strong);
+    border-radius: 999px; background: transparent; background-image: var(--g-btn); box-shadow: var(--g-btn-shadow); color: var(--ink); font-weight: 500; white-space: nowrap;
+    transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease, opacity 160ms ease; }
+  .btn:not(:disabled):hover { background-image: var(--g-btn-hover); border-color: color-mix(in srgb, var(--ink) 38%, transparent); }
+  .btn:not(.btn-primary):not(:disabled):active { background-image: none; box-shadow: var(--g-well-shadow); }
+  .btn:disabled { opacity: 0.45; box-shadow: none; }
+  .btn-primary { background-color: var(--ink); color: var(--on-ink); border-color: var(--ink); background-image: var(--g-sheen); box-shadow: var(--g-sheen-shadow); }
+  .btn-primary:not(:disabled):hover { background-image: var(--g-sheen); opacity: 0.88; border-color: var(--ink); }
+  .btn-danger { border-color: var(--red-text); color: var(--red-text); background-image: none; }
+  .btn-danger:not(:disabled):hover { background-image: none; background-color: var(--wash); border-color: var(--red-text); }
+  .btn-danger.btn-primary { background-color: #ba2d22; border-color: #ba2d22; color: #fafaf7; }
+  .btn-danger.btn-primary:not(:disabled):hover { background-color: #ba2d22; opacity: 0.88; }
+  .btn-sm { min-height: 32px; padding: 0 12px; font-size: 14px; }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
+  .link-btn { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; text-underline-offset: 0.16em; font: inherit; }
+  .icon-action { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); background: transparent; border: 0; border-radius: 50%; }
+  .icon-action:hover { color: var(--ink); background: var(--wash); }
+
+  /* The wallet page: metadata chips, section links, controls on the left, limits beside them. */
+  .policy-title-row { display: flex; align-items: start; justify-content: space-between; gap: 16px; }
+  .policy-metadata { display: flex; gap: 8px 12px; flex-wrap: wrap; margin-top: 14px; color: var(--muted); font-size: 12px; }
+  .policy-metadata > span { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; padding: 3px 10px; border: 1px solid var(--g-line); border-radius: 999px;
+    background-image: var(--g-btn); box-shadow: inset 0 1px 0 var(--g-hi); white-space: nowrap; }
+  .policy-metadata .mono { font-size: 11px; }
+  .policy-metadata .chip-net { color: var(--ink); font-weight: 500; }
+  .policy-metadata .chip-paused, .policy-metadata .chip-closed { color: var(--red-text); border-color: color-mix(in srgb, var(--red-text) 40%, transparent); }
+  .policy-section-nav { display: flex; flex-wrap: wrap; gap: 2px 18px; margin: 10px 0 14px; color: var(--muted); font-size: 12px; }
+  .policy-section-nav a { display: inline-flex; align-items: center; min-height: 32px; text-decoration-color: var(--rule-strong); cursor: pointer; }
+  .policy-section-nav a:hover { color: var(--ink); text-decoration-color: currentColor; }
+  .policy-layout { display: grid; grid-template-columns: minmax(0, 7fr) minmax(340px, 5fr); gap: 16px clamp(20px, 2.4vw, 40px); align-items: start; }
+  .policy-controls { min-width: 0; }
+  .policy-side { min-width: 0; align-self: stretch; }
+  @media (max-width: 1023px) { .policy-layout { grid-template-columns: minmax(0, 1fr); } .policy-side { order: -1; } .workflow-panel { position: static !important; max-height: none !important; } }
+  .panel { border: 1px solid var(--g-line); border-radius: var(--g-radius); background-image: var(--g-panel); box-shadow: var(--g-panel-shadow); }
+  .policy-controls > .section { margin-top: 16px; padding: 18px 22px 22px; scroll-margin-top: calc(var(--top) + 20px); }
+  .policy-controls > .section:first-child { margin-top: 0; }
+  .section > p + p { margin-top: 8px; }
+  .section > :is(p, .facts, .btn-row) + :is(.btn-row, .facts) { margin-top: 14px; }
+  .workflow-panel { position: sticky; top: calc(var(--top) + 16px); max-height: calc(100dvh - var(--top) - 32px); overflow-y: auto; overscroll-behavior: contain; padding: 18px 18px 20px 20px; }
+  .workflow-panel + .workflow-panel { position: static; margin-top: 16px; }
+  .wf-kind { font-size: 14px; color: var(--muted); margin-top: 2px; }
+  .wf-kind b { color: var(--ink); font-weight: 600; }
+
+  /* Facts: muted labels, mono values. */
+  .facts { display: grid; grid-template-columns: minmax(96px, 140px) minmax(0, 1fr); }
+  .facts > div { display: contents; }
+  .facts dt, .facts dd { padding: 4px 0; }
+  .facts dt { color: var(--muted); font-size: 14px; padding-right: 16px; }
+  .facts dd { font-family: var(--mono); font-size: 14px; overflow-wrap: anywhere; }
+  .facts dd.plain { font-family: var(--sans); }
+  .receipt-facts { margin: 4px 0 0; }
+  .receipt-facts.pairs { grid-template-columns: minmax(56px, auto) minmax(0, 0.8fr) minmax(64px, auto) minmax(0, 1.2fr); column-gap: 0; }
+  .receipt-facts.pairs dt, .receipt-facts.pairs dd { padding: 2px 0; font-size: 13px; }
+  .receipt-facts.pairs dd { padding-right: 18px; }
+  .receipt-facts.pairs .wide { grid-column: 2 / -1; }
+  .balance { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin: 2px 0 12px; }
+  .big { font-family: var(--mono); font-size: 30px; line-height: 1.15; letter-spacing: -0.01em; }
+  .balance .hint { font-size: 13px; }
+  .state { color: var(--ink); }
+  .state-word-paused, .state-word-closed { color: var(--red-text); }
+  .state-word-active { color: var(--ready-status); }
+
+  /* Policy source: a recessed well, Rust lightly marked. */
+  .code { margin-top: 14px; }
+  .code > summary { cursor: pointer; padding: 10px 0; font-weight: 500; font-size: 14px; list-style: none; display: flex; align-items: center; gap: 8px; }
+  .code > summary::-webkit-details-marker { display: none; }
+  .code > summary::before { content: ''; width: 0; height: 0; border-left: 6px solid currentColor; border-top: 4px solid transparent; border-bottom: 4px solid transparent; flex: none; }
+  .code[open] > summary::before { transform: rotate(90deg); }
+  .code > p { margin-bottom: 10px; }
+  .well { font-family: var(--mono); font-size: 13px; line-height: 1.55; tab-size: 4; padding: 14px 16px; border: 1px solid var(--g-line); border-radius: 12px;
+    background: var(--g-well); box-shadow: var(--g-well-shadow); max-height: 480px; overflow: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .syntax-keyword { font-weight: 600; }
+  .syntax-type { color: var(--syntax-type); }
+  .syntax-string { color: var(--syntax-string); }
+  .syntax-number { color: var(--red-text); }
+  .syntax-comment { color: var(--muted); font-style: italic; }
+
+  /* Limits: numbered steps with a usage meter each. */
+  .wf-steps { position: relative; padding-left: 30px; counter-reset: workflow-step; margin-top: 12px; }
+  .wf-step { position: relative; counter-increment: workflow-step; padding: 7px 10px 7px 0; border-radius: var(--radius); display: flex; flex-direction: column; gap: 4px; }
+  .wf-step + .wf-step { margin-top: 4px; }
+  .wf-step::before { content: counter(workflow-step); position: absolute; left: -30px; top: 8px; width: 20px; height: 20px; display: grid; place-items: center;
+    font: 10px var(--mono); border-radius: 50%; background: var(--field); border: 1px solid var(--rule-strong); }
+  .wf-step.full::before { border-color: var(--trace); color: var(--red-text); }
+  .wf-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 16px; }
+  .wf-label { font-weight: 600; font-size: 15px; line-height: 1.4; }
+  .wf-value { font-family: var(--mono); font-size: 14px; line-height: 1.4; white-space: nowrap; }
+  .wf-value-budget { color: var(--ready-status); }
+  .wf-step.full .wf-value-budget { color: var(--red-text); }
+  .wf-fn { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .wf-sub { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; font-size: 12px; color: var(--muted); }
+  .wf-sub > :last-child { margin-left: auto; text-align: right; }
+  .meter { height: 10px; border: 1px solid var(--g-line-strong); border-radius: 999px; overflow: hidden; background: var(--g-well); box-shadow: var(--g-well-shadow); }
+  .meter-fill { display: block; height: 100%; background: var(--ink); border-radius: 999px; }
+  .wf-step.full .meter-fill { background: var(--red-text); }
+  .wf-note { margin-top: 12px; }
+
+  /* Approval: what waits, its facts, the verdict track, then Allow and Deny. */
+  .approval + .approval { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--rule); }
+  .approval > * + * { margin-top: 14px; }
+  .approval-note { font-size: 12px; line-height: 1.6; color: var(--muted); }
+  .verdict { padding-top: 4px; }
+  .verdict-meter { position: relative; padding-top: 26px; }
+  .verdict-score { position: absolute; top: 0; left: clamp(2ch, var(--score), calc(100% - 2ch)); transform: translateX(-50%); font-family: var(--mono); font-size: 14px; line-height: 1.5; }
+  .verdict-track { position: relative; height: 4px; border-radius: 2px; background: var(--rule-strong); }
+  .verdict-range { position: absolute; top: 0; bottom: 0; }
+  .verdict-range-deny { left: 0; width: var(--deny); border-radius: 2px 0 0 2px; background: var(--red-text); }
+  .verdict-range-allow { left: var(--allow); right: 0; border-radius: 0 2px 2px 0; background: var(--ready-status); }
+  .verdict-tick { position: absolute; top: -4px; width: 1px; height: 12px; background: var(--ink); }
+  .verdict-tick-deny { left: var(--deny); }
+  .verdict-tick-allow { left: var(--allow); }
+  .verdict-marker { position: absolute; top: 50%; left: var(--score); width: 12px; height: 12px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 2px var(--field); transform: translate(-50%, -50%); }
+  .verdict-legend { display: flex; justify-content: space-between; gap: 12px; margin-top: 10px; font-size: 12px; line-height: 1.6; color: var(--muted); }
+  .past { margin-top: 22px; }
+
+  /* History: one line per request, its receipt below, its trace opens under the line. */
+  .activity-list > li { padding: 12px 0; border-top: 1px solid var(--rule); }
+  .activity-list > li:first-child { border-top: 0; padding-top: 2px; }
+  .activity-list > li.open { background: linear-gradient(var(--wash), var(--wash)); margin: 0 -12px; padding-left: 12px; padding-right: 12px; border-radius: 10px; border-top-color: transparent; }
+  .activity-list > li.open + li { border-top-color: transparent; }
+  .op { cursor: pointer; }
+  .op-line { display: flex; align-items: baseline; gap: 6px 14px; flex-wrap: wrap; }
+  .op-what { font-size: 15px; }
+  .op-when { margin-left: auto; font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .op-open { font-size: 13px; }
+  .st-settled, .st-swap_settled { color: var(--ready-status); }
+  .st-denied, .st-stuck, .st-breached { color: var(--red-text); }
+  .st-held { color: var(--ink); box-shadow: inset 0 -2px 0 var(--trace); }
+  .refusal { color: var(--red-text); }
+  .refusal .mono { color: var(--red-text); }
+  .op-message { font-family: var(--sans); color: var(--ink); }
+  #trace { margin: 14px 0 22px; cursor: auto; }
+  .trace-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+  .trace-head h3 { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+  .trace-steps { margin-top: 8px; }
+  .trace-steps .wf-label { font-size: 14px; }
+  .trace-steps .facts { margin-top: 4px; }
+  .trace-steps .facts dt, .trace-steps .facts dd { font-size: 13px; padding: 2px 0; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 4px; }
+  .chip { display: inline-flex; align-items: center; min-height: 22px; padding: 1px 8px; border: 1px solid var(--rule); border-radius: 999px; font-family: var(--mono); font-size: 12px; }
+  .outcome-allowed { color: var(--ready-status); }
+  .outcome-denied { color: var(--red-text); }
+  .trace-steps pre { margin-top: 6px; font-size: 12px; }
+
+  /* Forms */
+  .param-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 18px; margin-top: 16px; }
+  .param-grid .wide { grid-column: 1 / -1; }
+  .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .field > label { font-weight: 500; font-size: 14px; display: flex; flex-direction: column; gap: 0; }
+  .field > label .key { font-family: var(--mono); font-size: 12px; font-weight: 400; color: var(--muted); overflow-wrap: anywhere; }
+  .field input:not([type='checkbox']), .field textarea { min-height: var(--control); padding: 8px 14px; border: 1px solid var(--rule-strong); border-radius: 999px; width: 100%;
+    background-color: var(--g-field); color: var(--ink); box-shadow: inset 0 1px 0 var(--g-hi), var(--g-well-shadow); }
+  .field textarea { border-radius: var(--g-radius-control); resize: vertical; line-height: 1.5; min-height: 64px; }
+  .field .mono { font-size: 14px; }
+  .field input:focus, .field textarea:focus { box-shadow: inset 0 1px 0 var(--g-hi); }
+  .field input.edited, .field textarea.edited { border-color: var(--ink); background-color: var(--wash); }
+  .field input.invalid, .field textarea.invalid { border-color: var(--red-text); border-width: 2px; }
+  .field input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--ink); margin: 6px 0; }
+  .field-hint, .note { font-size: 13px; color: var(--muted); min-height: 0; }
+  .field-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 16px; }
+  .inline-msg { font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .inline-msg:empty { display: none; }
+  .inline-msg.err { color: var(--red-text); }
+  .inline-msg.ok { color: var(--ink); padding-left: 10px; box-shadow: inset 2px 0 var(--ready-status); }
+  .divider { border: 0; border-top: 1px solid var(--rule); margin: 22px 0 0; }
+
+  /* Signing dialog */
+  dialog { width: min(600px, calc(100% - 32px)); max-height: calc(100dvh - 32px); padding: 24px; border: 1px solid var(--rule-strong); border-radius: var(--radius);
+    background: var(--field); color: var(--ink); overflow: auto; box-shadow: 0 18px 44px -20px rgba(17, 17, 16, 0.45); }
+  dialog::backdrop { background: rgba(0, 0, 0, 0.4); }
+  dialog .body { margin: 4px 0 14px; font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  dialog .body > * + * { margin-top: 10px; }
+  dialog .body ol { list-style: decimal; padding-left: 22px; }
+  dialog .body table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  dialog .body td { padding: 4px 8px 4px 0; border-bottom: 1px solid var(--rule); vertical-align: top; overflow-wrap: anywhere; }
+  .dlg-sign { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); padding-top: 12px; border-top: 1px solid var(--rule); margin-bottom: 16px; }
+  dialog .btn-row { justify-content: flex-end; }
+
+  .wallet-none { padding: 22px 24px; max-width: 680px; }
+  .wallet-none p { color: var(--muted); font-size: 14px; margin-top: 8px; }
+
+  @media (max-width: 900px) {
+    .workspace { grid-template-columns: 1fr; }
+    .policy-nav { position: static; height: auto; max-height: 230px; padding: 10px 16px 0; }
+    .policy-nav ul { display: flex; overflow-x: auto; padding-bottom: 6px; }
+    .policy-nav li { width: 200px; flex-shrink: 0; }
+    .nav-foot { display: none; }
+    .top-fact, .top-status { display: none; }
+  }
+  @media (max-width: 640px) { .param-grid, .field-row { grid-template-columns: 1fr; } .receipt-facts.pairs { grid-template-columns: minmax(64px, auto) minmax(0, 1fr); } .receipt-facts.pairs .wide { grid-column: 2; } }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="shell">
+<header class="top">
+  <div class="top-inner">
+    <span class="wordmark">
+      <svg class="mark" viewBox="0 0 64 64" width="26" height="26" aria-hidden="true" focusable="false">
+        <path d="M10 23H25C33 23 31 14 39 14H54M10 42H25C33 42 31 33 39 33H54" stroke="currentColor" stroke-width="5" fill="none"/>
+        <path d="M10 32H26C34 32 33 23 41 23H54" stroke="#F34632" stroke-width="3" fill="none"/>
+      </svg>
+      Allowit
+    </span>
+    <div class="net">
+      <span class="net-pill" title="The network of the host"><span class="trace-bar"></span><span id="h-net">…</span></span>
+      <span class="top-fact">Node tip <b id="h-tip" class="mono">…</b></span>
+    </div>
+    <div class="top-aside">
+      <span class="top-status"><span id="h-dot" class="dot"></span><span id="h-status">connecting…</span></span>
+      <div class="theme"><button type="button" id="theme" aria-label="Theme"></button></div>
+      <span class="session" title="The owner address of this console's key"><span id="i-key"></span><span id="h-addr">…</span></span>
+    </div>
+  </div>
+</header>
+
+<div class="workspace">
+  <nav class="policy-nav" aria-label="Your wallets">
+    <div class="policy-nav-heading"><span>Wallets</span><span class="count" id="w-count"></span></div>
+    <ul id="wallets"></ul>
+    <div class="nav-foot">
+      Owner key <span id="h-owner" class="mono" title="">…</span><br>
+      Only wallets of this key are listed. The key stays on this machine; the console signs every change locally.
+    </div>
+  </nav>
+
+  <main class="main">
+    <div class="notice-region">
+      <div id="notices"></div>
+      <div id="msg" class="banner" role="status"><span id="msg-icon"></span><div class="banner-text" id="msg-text"></div><div class="banner-actions"><button type="button" class="btn btn-sm" id="msg-close">Dismiss</button></div></div>
+    </div>
+
+    <div id="nowallet"><div class="panel wallet-none"><h1 class="section-title" style="margin:0">Choose a wallet</h1><p>Your wallets are on the left. Each one shows its balance, its limits, the questions that wait for you and every request of its agent.</p></div></div>
+
+    <article id="wv" class="policy" hidden>
+      <div class="policy-title-row"><h1 class="title" id="w-title"></h1></div>
+      <div class="policy-metadata" id="w-chips"></div>
+      <nav class="policy-section-nav" id="w-links" aria-label="Sections"></nav>
+
+      <div class="policy-layout">
+        <div class="policy-controls">
+          <section class="section panel" id="s-held" aria-labelledby="t-held" hidden>
+            <h2 class="section-title" id="t-held">Approval</h2>
+            <div id="w-held"></div>
+          </section>
+
+          <section class="section panel" id="s-wallet" aria-labelledby="t-wallet">
+            <h2 class="section-title" id="t-wallet">Wallet</h2>
+            <div id="w-summary"></div>
+            <details id="w-src" class="code">
+              <summary>Policy code — the approved source</summary>
+              <p class="hint">The host runs only the source whose SHA-256 you approved. This is the text with that hash.</p>
+              <pre id="w-src-text" class="well"></pre>
+            </details>
+          </section>
+
+          <section class="section panel" id="s-params" aria-labelledby="t-params">
+            <h2 class="section-title" id="t-params">Parameters</h2>
+            <p class="small muted">Edit the values and approve them as the next version. Keys and value types stay as they are: the host refuses an added or removed key or a changed type. Amounts are in zatoshi (1 ZEC = 100,000,000); scores are in basis points (10,000 = 100%).</p>
+            <div id="p-form" class="param-grid"></div>
+            <div class="btn-row" style="margin-top:18px">
+              <button type="button" id="p-approve" class="btn btn-primary">Approve new version</button>
+              <button type="button" id="p-reset" class="btn">Discard edits</button>
+            </div>
+            <p id="p-msg" class="inline-msg" style="margin-top:12px"></p>
+          </section>
+
+          <section class="section panel" id="s-history" aria-labelledby="t-history">
+            <h2 class="section-title" id="t-history">History</h2>
+            <p class="small muted">Newest first. Open a request to see the policy's trace for it.</p>
+            <ul id="w-ops" class="activity-list" style="margin-top:12px"></ul>
+            <div id="trace" hidden></div>
+          </section>
+
+          <section class="section panel" id="s-usage" aria-labelledby="t-usage">
+            <h2 class="section-title" id="t-usage">Usage</h2>
+            <dl class="facts" id="w-credits"></dl>
+            <p class="hint" style="margin-top:8px">Each evaluation of a request by the host spends credits of the owner.</p>
+          </section>
+
+          <section class="section panel" id="s-owner" aria-labelledby="t-owner">
+            <h2 class="section-title" id="t-owner">Stop and return funds</h2>
+            <p class="small">Pause stops the host from co-signing anything new. Withdraw moves funds through the owner branch: it needs only your key and the node, not the host.</p>
+            <div class="btn-row">
+              <button type="button" id="b-pause" class="btn">Pause</button>
+              <button type="button" id="b-resume" class="btn">Resume</button>
+              <button type="button" id="b-close" class="btn btn-danger">Close wallet…</button>
+            </div>
+            <hr class="divider">
+            <h3 class="sub-title">Withdraw</h3>
+            <div class="field-row">
+              <div class="field"><label for="wd-amount">Amount (ZEC)</label><input type="text" id="wd-amount" class="mono" placeholder="empty = everything" autocomplete="off"></div>
+              <div class="field"><label for="wd-to">To address</label><input type="text" id="wd-to" class="mono" placeholder="empty = your owner address" autocomplete="off"></div>
+            </div>
+            <div class="btn-row" style="margin-top:14px"><button type="button" id="b-withdraw" class="btn">Withdraw…</button></div>
+            <p id="wd-msg" class="inline-msg" style="margin-top:12px"></p>
+          </section>
+        </div>
+
+        <aside class="policy-side">
+          <div class="panel workflow-panel" id="s-limits" aria-labelledby="t-limits">
+            <h2 class="section-title" id="t-limits" style="margin-bottom:0">Limits</h2>
+            <p class="wf-kind" id="w-kind"></p>
+            <div id="w-limits"></div>
+          </div>
+        </aside>
+      </div>
+    </article>
+  </main>
+</div>
+</div>
+
+<dialog id="dlg">
+  <h2 class="section-title" id="dlg-title"></h2>
+  <div class="body" id="dlg-body"></div>
+  <div class="dlg-sign" id="dlg-sign"></div>
+  <div class="btn-row">
+    <button type="button" id="dlg-cancel" class="btn">Cancel</button>
+    <button type="button" id="dlg-ok" class="btn btn-primary">OK</button>
+  </div>
+</dialog>
+
+<script>
+"use strict";
+// Every string from the host, the agent or a seller is put into the page as text (textContent or
+// a text node), never as HTML.
+
+const REFRESH_MS = 3000;
+const $ = (id) => document.getElementById(id);
+
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") e.className = v;
+    else if (k === "text") e.textContent = String(v);
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, String(v));
+  }
+  for (const kid of kids.flat()) {
+    if (kid == null || kid === false) continue;
+    e.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return e;
+}
+function clear(node, ...kids) { node.replaceChildren(...kids.flat().filter((k) => k != null && k !== false)); }
+function setText(node, text) { node.textContent = text == null ? "" : String(text); }
+
+// Icons: lucide shapes (24 px grid, 2 px stroke), as the app draws them.
+const ICONS = {
+  info: [["circle", { cx: 12, cy: 12, r: 10 }], ["path", { d: "M12 16v-4" }], ["path", { d: "M12 8h.01" }]],
+  alert: [["circle", { cx: 12, cy: 12, r: 10 }], ["path", { d: "M12 8v4" }], ["path", { d: "M12 16h.01" }]],
+  network: [["rect", { x: 16, y: 16, width: 6, height: 6, rx: 1 }], ["rect", { x: 2, y: 16, width: 6, height: 6, rx: 1 }], ["rect", { x: 9, y: 2, width: 6, height: 6, rx: 1 }],
+    ["path", { d: "M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3" }], ["path", { d: "M12 12V8" }]],
+  wallet: [["path", { d: "M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1" }], ["path", { d: "M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" }]],
+  eye: [["path", { d: "M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0" }], ["circle", { cx: 12, cy: 12, r: 3 }]],
+  lock: [["rect", { width: 18, height: 11, x: 3, y: 11, rx: 2, ry: 2 }], ["path", { d: "M7 11V7a5 5 0 0 1 10 0v4" }]],
+  hash: [["line", { x1: 4, x2: 20, y1: 9, y2: 9 }], ["line", { x1: 4, x2: 20, y1: 15, y2: 15 }], ["line", { x1: 10, x2: 8, y1: 3, y2: 21 }], ["line", { x1: 16, x2: 14, y1: 3, y2: 21 }]],
+  shield: [["path", { d: "M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" }], ["path", { d: "m9 12 2 2 4-4" }]],
+  pause: [["rect", { x: 14, y: 4, width: 4, height: 16, rx: 1 }], ["rect", { x: 6, y: 4, width: 4, height: 16, rx: 1 }]],
+  pen: [["path", { d: "M12 20h9" }], ["path", { d: "M16.38 3.62a1 1 0 0 1 3 3L7.37 18.64a2 2 0 0 1-.86.5l-2.87.84a.5.5 0 0 1-.62-.62l.84-2.87a2 2 0 0 1 .5-.86z" }]],
+  key: [["path", { d: "m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4" }], ["path", { d: "m21 2-9.6 9.6" }], ["circle", { cx: 7.5, cy: 15.5, r: 5.5 }]],
+  auto: [["path", { d: "M12 8a2.83 2.83 0 0 0 4 4 4 4 0 1 1-4-4" }], ["path", { d: "M12 2v2" }], ["path", { d: "M12 20v2" }], ["path", { d: "m4.9 4.9 1.4 1.4" }], ["path", { d: "m17.7 17.7 1.4 1.4" }],
+    ["path", { d: "M2 12h2" }], ["path", { d: "M20 12h2" }], ["path", { d: "m6.3 17.7-1.4 1.4" }], ["path", { d: "m19.1 4.9-1.4 1.4" }]],
+  light: [["circle", { cx: 12, cy: 12, r: 4 }], ["path", { d: "M12 2v2" }], ["path", { d: "M12 20v2" }], ["path", { d: "m4.93 4.93 1.41 1.41" }], ["path", { d: "m17.66 17.66 1.41 1.41" }],
+    ["path", { d: "M2 12h2" }], ["path", { d: "M20 12h2" }], ["path", { d: "m6.34 17.66-1.41 1.41" }], ["path", { d: "m19.07 4.93-1.41 1.41" }]],
+  dark: [["path", { d: "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" }]],
+};
+function icon(name, size = 14) {
+  const NS = "http://www.w3.org/2000/svg";
+  const s = document.createElementNS(NS, "svg");
+  for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", width: size, height: size, fill: "none", stroke: "currentColor", "stroke-width": 2,
+    "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true", focusable: "false" })) s.setAttribute(k, String(v));
+  for (const [tag, attrs] of ICONS[name] || []) {
+    const p = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) p.setAttribute(k, String(v));
+    s.append(p);
+  }
+  return s;
+}
+
+function zec(zat) {
+  if (zat == null || zat === "") return "—";
+  const n = Number(zat);
+  if (!Number.isFinite(n)) return String(zat);
+  const neg = n < 0;
+  const s = String(Math.trunc(Math.abs(n))).padStart(9, "0");
+  const frac = s.slice(-8).replace(/0+$/, "");
+  return (neg ? "-" : "") + s.slice(0, -8) + (frac ? "." + frac : "");
+}
+const pct = (bp) => (bp == null ? "—" : (Number(bp) / 100).toLocaleString(undefined, { maximumFractionDigits: 2 }) + "%");
+const short = (s, n = 10) => (s == null ? "—" : String(s).length > n + 3 ? String(s).slice(0, n) + "…" : String(s));
+// An address or key as the app shows it: its start and its end.
+const compact = (s, a = 6, b = 6) => (s == null ? "—" : String(s).length > a + b + 1 ? String(s).slice(0, a) + "…" + String(s).slice(-b) : String(s));
+const when = (t) => (t ? new Date(t * 1000).toLocaleString() : "—");
+const today = () => Math.floor(Date.now() / 1000 / 86400);
+const custodyOf = (address, profile) => ((profile && profile.custody === "z") || /^u/.test(String(address || "")) ? "z" : "t");
+const CUSTODY = { t: { name: "Custody T", kind: "transparent", icon: "eye" }, z: { name: "Custody Z", kind: "shielded", icon: "lock" } };
+const humanKey = (k) => { const s = String(k).replace(/_/g, " "); return s.charAt(0).toUpperCase() + s.slice(1); };
+
+// ----- talking to the console -----
+
+function errorText(j, r) {
+  if (j && (j.error || j.message)) return (j.error ? j.error + ": " : "") + (j.message || "");
+  return "HTTP " + r.status;
+}
+async function apiGet(path) {
+  const r = await fetch("/api" + path, { cache: "no-store" });
+  const j = await r.json().catch(() => null);
+  if (!r.ok) throw new Error(errorText(j, r));
+  return j;
+}
+async function ownerPost(path, body) {
+  const r = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body || {}),
+    cache: "no-store",
+  });
+  const j = await r.json().catch(() => null);
+  if (!r.ok) throw new Error(errorText(j, r));
+  return j;
+}
+const enc = encodeURIComponent;
+
+// ----- theme: Auto, Light, Dark, kept in this browser -----
+
+const THEMES = ["auto", "light", "dark"];
+function applyTheme(t) {
+  if (t === "auto") document.documentElement.removeAttribute("data-theme"); else document.documentElement.setAttribute("data-theme", t);
+  const b = $("theme");
+  const next = THEMES[(THEMES.indexOf(t) + 1) % THEMES.length];
+  b.setAttribute("aria-label", "Theme: " + t + ". Switch to " + next);
+  b.title = "Theme: " + t;
+  clear(b, icon(t, 16));
+}
+let theme = "auto";
+try { theme = THEMES.includes(localStorage.getItem("allowit-console-theme")) ? localStorage.getItem("allowit-console-theme") : "auto"; } catch (e) { theme = "auto"; }
+applyTheme(theme);
+$("theme").onclick = () => {
+  theme = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
+  try { localStorage.setItem("allowit-console-theme", theme); } catch (e) { /* not kept */ }
+  applyTheme(theme);
+};
+
+// ----- messages and dialogs -----
+
+let msgTimer = null;
+function say(kind, text, sticky) {
+  const m = $("msg");
+  m.className = "banner show " + (kind === "err" ? "banner-error " : "banner-notice ") + kind;
+  m.setAttribute("role", kind === "err" ? "alert" : "status");
+  clear($("msg-icon"), icon(kind === "err" ? "alert" : "info", 18));
+  setText($("msg-text"), text);
+  clearTimeout(msgTimer);
+  if (!sticky) msgTimer = setTimeout(() => { m.className = "banner"; }, 12000);
+}
+$("msg-close").onclick = () => { clearTimeout(msgTimer); $("msg").className = "banner"; };
+function ask(title, body, okLabel, danger) {
+  return new Promise((resolve) => {
+    const d = $("dlg");
+    setText($("dlg-title"), title);
+    clear($("dlg-body"), body instanceof Node ? body : document.createTextNode(body));
+    clear($("dlg-sign"), icon("pen", 14), "Signed in this console with your owner key. The key never leaves this machine.");
+    const ok = $("dlg-ok");
+    setText(ok, okLabel || "OK");
+    ok.className = danger ? "btn btn-danger btn-primary" : "btn btn-primary";
+    const done = (v) => { d.close(); ok.onclick = null; $("dlg-cancel").onclick = null; d.oncancel = null; resolve(v); };
+    ok.onclick = () => done(true);
+    $("dlg-cancel").onclick = () => done(false);
+    d.oncancel = (e) => { e.preventDefault(); done(false); };
+    d.showModal();
+    $("dlg-cancel").focus();
+  });
+}
+async function act(button, fn) {
+  if (button) button.disabled = true;
+  try { return await fn(); }
+  finally { if (button) button.disabled = false; render(); }
+}
+
+// ----- state -----
+
+const S = {
+  owner: null, info: null, health: null, wallets: [], held: [], hostError: null,
+  sel: null, wallet: null, walletError: null,
+  limits: null, limitsFor: null,       // the host's limits view of the latest operation
+  traceId: null, trace: null, traceError: null,
+  form: null,                          // { addr, version, fields: { key: { kind, input, note } } }
+};
+
+function policyById(id) {
+  return ((S.info && S.info.policies) || []).find((p) => p.id === id) || null;
+}
+
+// ----- refresh -----
+
+let busy = false;
+async function refresh() {
+  if (busy) return;
+  busy = true;
+  try {
+    const tasks = [
+      apiGet("/health").then((v) => { S.health = v; }),
+      apiGet("/wallets").then((v) => { S.wallets = v || []; }),
+      apiGet("/held").then((v) => { S.held = v || []; }),
+    ];
+    if (!S.info) tasks.push(apiGet("/info").then((v) => { S.info = v; }));
+    if (!S.owner || !S.owner.address) tasks.push(fetch("/owner", { cache: "no-store" }).then((r) => r.json()).then((v) => { S.owner = v; }));
+    const results = await Promise.allSettled(tasks);
+    const failed = results.find((r) => r.status === "rejected");
+    S.hostError = failed ? failed.reason.message : null;
+    if (S.sel) await refreshWallet();
+  } finally {
+    busy = false;
+    render();
+  }
+}
+
+async function refreshWallet() {
+  const addr = S.sel;
+  try {
+    const w = await apiGet("/wallets/" + enc(addr));
+    if (S.sel !== addr) return;
+    S.wallet = w;
+    S.walletError = null;
+  } catch (e) {
+    if (S.sel === addr) S.walletError = e.message;
+    return;
+  }
+  const ops = sortedOps(S.wallet);
+  const latest = ops[0];
+  const key = latest ? latest.request_id + "@" + latest.updated_at + "@" + S.wallet.config.version : null;
+  if (latest && key !== S.limitsFor) {
+    try {
+      const v = await apiGet("/requests/" + enc(latest.request_id));
+      S.limits = v.limits || null;
+      S.limitsFor = key;
+    } catch (e) { S.limits = null; }
+  } else if (!latest) { S.limits = null; S.limitsFor = null; }
+  if (S.traceId) await loadTrace(S.traceId, true);
+}
+
+async function loadTrace(id, quiet) {
+  try {
+    const v = await apiGet("/requests/" + enc(id));
+    if (S.traceId === id) { S.trace = v; S.traceError = null; }
+  } catch (e) {
+    if (S.traceId === id && !quiet) { S.trace = null; S.traceError = e.message; }
+  }
+}
+
+function sortedOps(w) {
+  return [...((w && w.operations) || [])].sort((a, b) =>
+    (b.created_at - a.created_at) || (b.updated_at - a.updated_at) || String(b.request_id).localeCompare(String(a.request_id)));
+}
+
+// ----- rendering -----
+
+function myWallets() {
+  const me = S.owner && S.owner.public_key;
+  return S.wallets.filter((w) => me && w.owner === me);
+}
+function openHeld(addr) {
+  return S.held.filter((h) => h.wallet === addr && h.answered == null);
+}
+
+function render() {
+  renderHeader();
+  renderList();
+  renderNotices();
+  renderWallet();
+}
+
+function renderHeader() {
+  const o = S.owner;
+  setText($("h-owner"), o ? compact(o.public_key, 8, 6) : "…");
+  if (o) $("h-owner").title = o.public_key;
+  if (!$("i-key").firstChild) $("i-key").append(icon("key", 14));
+  setText($("h-addr"), o ? (o.address ? compact(o.address, 6, 6) : "unknown (host unreachable)") : "…");
+  if (o) $("h-addr").title = (o.address || "") + "\nOwner key " + o.public_key;
+  const n = S.info && S.info.network;
+  setText($("h-net"), n ? (n.label || n.alias || n.id) : "…");
+  if (n) $("h-net").title = n.id;
+  const tip = S.health ? S.health.tip : null;
+  setText($("h-tip"), S.health ? (tip == null ? "node unreachable" : tip) : "…");
+  const bad = !!S.hostError;
+  $("h-dot").className = "dot" + (bad ? " bad" : "");
+  setText($("h-status"), bad ? "host: " + S.hostError : "updated " + new Date().toLocaleTimeString());
+  $("h-status").title = $("h-status").textContent;
+}
+
+function stateOf(c) { return c.closed ? "closed" : c.paused ? "paused" : "active"; }
+function stateLabel(c) { const s = stateOf(c); return s.charAt(0).toUpperCase() + s.slice(1); }
+
+function renderList() {
+  const list = $("wallets");
+  const mine = myWallets();
+  setText($("w-count"), mine.length ? String(mine.length) : "");
+  if (!S.owner) { clear(list, el("li", { class: "empty", style: "padding:0 10px", text: "Loading…" })); return; }
+  if (!mine.length) {
+    clear(list, el("li", { class: "empty", style: "padding:0 10px;font-size:13px", text: "No wallet on this host has this owner key. Create one with azc wallet create --owner <key>." }));
+    return;
+  }
+  clear(list, mine.map((w) => {
+    const q = openHeld(w.address).length;
+    const pol = policyById(w.policy_id);
+    const cu = CUSTODY[custodyOf(w.address)];
+    return el("li", { "data-address": w.address },
+      el("button", { type: "button", class: "policy-nav-item" + (w.address === S.sel ? " selected" : ""), title: w.address, "aria-current": w.address === S.sel ? "page" : null, onclick: () => select(w.address) },
+        el("span", { class: "policy-nav-title", text: pol ? pol.title : w.policy_id }),
+        el("span", { class: "policy-nav-addr addr", text: compact(w.address, 8, 6) }),
+        el("span", { class: "policy-nav-meta" },
+          el("span", { class: "status-dot state-" + stateOf(w) }), el("span", { text: stateLabel(w) }),
+          el("span", { text: "· " + cu.name }), el("span", { text: "· v" + w.version }),
+          q ? el("span", { class: "wait", text: q + (q === 1 ? " question" : " questions") }) : null)));
+  }));
+}
+
+// A notice for every wallet with a question that waits, as the app announces a held request.
+function renderNotices() {
+  const box = $("notices");
+  const rows = myWallets().map((w) => [w, openHeld(w.address).length]).filter(([, q]) => q > 0);
+  clear(box, rows.map(([w, q]) => {
+    const pol = policyById(w.policy_id);
+    return el("div", { class: "banner banner-notice", "data-wallet": w.address },
+      icon("info", 18),
+      el("div", { class: "banner-text", title: pol ? pol.title : w.policy_id }, w.policy_id + " wallet " + compact(w.address, 6, 4) + ": " + q + (q === 1 ? " request waits" : " requests wait") + " for your answer."),
+      el("div", { class: "banner-actions" }, el("button", { type: "button", class: "btn btn-sm btn-primary", onclick: () => answerNow(w.address) }, "Answer")));
+  }));
+}
+function answerNow(addr) {
+  if (S.sel !== addr) select(addr);
+  setTimeout(() => { const s = $("s-held"); if (!s.hidden) s.scrollIntoView({ behavior: "smooth", block: "start" }); }, S.wallet ? 50 : 900);
+}
+
+function select(addr) {
+  if (S.sel === addr) return;
+  S.sel = addr;
+  S.wallet = null; S.walletError = null;
+  S.limits = null; S.limitsFor = null;
+  S.traceId = null; S.trace = null; S.traceError = null;
+  S.form = null;
+  $("wd-amount").value = ""; $("wd-to").value = "";
+  setText($("wd-msg"), ""); setText($("p-msg"), "");
+  $("w-src").open = false;
+  history.replaceState(null, "", "#w=" + enc(addr));
+  render();
+  refresh();
+}
+
+function fact(label, value, cls) {
+  return el("div", {}, el("dt", { text: label }), value instanceof Node ? el("dd", { class: cls || null }, value) : el("dd", { class: cls || null, text: value == null ? "—" : String(value) }));
+}
+
+const LINKS = [["s-held", "Approval"], ["s-wallet", "Wallet"], ["s-limits", "Limits"], ["s-params", "Parameters"], ["s-history", "History"], ["s-usage", "Usage"], ["s-owner", "Stop and return funds"]];
+function renderLinks() {
+  clear($("w-links"), LINKS.filter(([id]) => !$(id).hidden).map(([id, label]) =>
+    el("a", { href: "#" + id, onclick: (e) => { e.preventDefault(); $(id).scrollIntoView({ behavior: "smooth", block: "start" }); } }, label)));
+}
+
+function renderWallet() {
+  const show = !!S.sel;
+  $("wv").hidden = !show;
+  $("nowallet").hidden = show;
+  if (!show) return;
+  const w = S.wallet;
+  if (!w) {
+    setText($("w-title"), S.walletError ? "Cannot read the wallet" : "Loading…");
+    clear($("w-chips"));
+    clear($("w-summary"), el("p", { class: "empty", text: S.walletError ? "Cannot read the wallet: " + S.walletError : "Loading…" }));
+    return;
+  }
+  const c = w.config;
+  const pol = policyById(c.policy_id);
+  const cu = CUSTODY[custodyOf(w.profile.address, w.profile)];
+  const st = stateOf(c);
+  const net = S.info && S.info.network;
+
+  setText($("w-title"), pol ? pol.title : c.policy_id);
+  clear($("w-chips"),
+    el("span", { class: "chip-net", title: net ? net.id : "" }, icon("network", 13), net ? net.label || net.alias : "Zcash"),
+    el("span", { title: cu.name + ": " + cu.kind }, icon(cu.icon, 13), cu.name + " · " + cu.kind),
+    el("span", { title: w.profile.address }, icon("wallet", 13), el("span", { class: "mono", text: compact(w.profile.address, 6, 6) })),
+    el("span", { title: c.source_hash }, icon("hash", 13), "Version " + c.version, el("span", { class: "mono", text: String(c.source_hash || "").slice(0, 8) })),
+    el("span", { class: "chip-" + st }, icon(st === "active" ? "shield" : "pause", 13), stateLabel(c)),
+    el("span", {}, icon("pen", 13), "Signed by you"));
+
+  clear($("w-summary"),
+    el("div", { class: "balance" },
+      el("span", { class: "big", text: w.balance_zat == null ? "unknown" : zec(w.balance_zat) + " ZEC" }),
+      el("span", { class: "hint", text: w.balance_zat == null ? "(node: " + (w.chain_error || "unreachable") + ")" : w.coins + (cu === CUSTODY.z ? (w.coins === 1 ? " note" : " notes") : (w.coins === 1 ? " coin" : " coins")) })),
+    el("dl", { class: "facts" },
+      fact("State", el("span", { class: "state state-word-" + st, text: stateLabel(c) + " · version " + c.version }), "plain"),
+      fact("Policy", el("span", {}, el("span", { class: "mono", text: c.policy_id }), pol ? " — " + pol.title : ""), "plain"),
+      fact("Wallet kind", el("span", {}, el("b", { text: cu.name }), " · " + cu.kind + (cu === CUSTODY.z ? ": Orchard key split between agent and host (FROST)" : ": 2-of-2 script with an owner branch")), "plain"),
+      fact("Address", w.profile.address),
+      fact("Source SHA-256", c.source_hash),
+      fact("Agent key", w.profile.agent),
+      fact("Server key", w.profile.server),
+      S.walletError ? fact("Last read", el("span", { class: "inline-msg err", text: S.walletError }), "plain") : null));
+
+  const srcText = $("w-src-text");
+  const src = pol && pol.hash === c.source_hash ? pol.source : (pol ? "The host's source for " + c.policy_id + " has another hash than the approved one." : "The host lists no source for this policy.");
+  if (srcText.dataset.src !== src) { srcText.dataset.src = src; clear(srcText, highlight(src)); }
+
+  clear($("w-credits"),
+    fact("Credits left", w.credits == null ? "—" : w.credits),
+    fact("Credits spent", w.credits_spent),
+    fact("Per evaluation", S.info ? S.info.credits.per_evaluation : "—"));
+
+  clear($("w-kind"), el("b", { text: cu.name }), " · " + cu.kind + " · " + (net ? net.label || net.alias : "Zcash"));
+
+  $("b-pause").disabled = c.paused || c.closed;
+  $("b-resume").disabled = !c.paused || c.closed;
+  $("b-close").disabled = c.closed;
+  $("p-approve").disabled = c.closed;
+  $("wd-to").placeholder = "empty = your owner address" + (S.owner && S.owner.address ? " (" + short(S.owner.address, 12) + ")" : "");
+
+  renderLimits(w);
+  renderHeld(w);
+  renderForm(w);
+  renderOps(w);
+  renderTrace();
+  renderLinks();
+}
+
+// Rust, lightly marked: keywords, types, strings, numbers and comments, each as a text span.
+function highlight(src) {
+  const out = [];
+  const re = /(\/\/[^\n]*)|("(?:[^"\\]|\\.)*")|\b(fn|let|mut|pub|use|if|else|match|return|for|in|while|loop|struct|enum|impl|const|static|as|mod|crate|self|Self|true|false|Some|None|Ok|Err)\b|\b([A-Z][A-Za-z0-9_]*)\b|\b(\d[\d_]*)\b/g;
+  let last = 0, m;
+  while ((m = re.exec(src))) {
+    if (m.index > last) out.push(document.createTextNode(src.slice(last, m.index)));
+    const cls = m[1] ? "syntax-comment" : m[2] ? "syntax-string" : m[3] ? "syntax-keyword" : m[4] ? "syntax-type" : "syntax-number";
+    out.push(el("span", { class: cls, text: m[0] }));
+    last = m.index + m[0].length;
+  }
+  if (last < src.length) out.push(document.createTextNode(src.slice(last)));
+  return out;
+}
+
+const LIMIT_LABELS = {
+  lifetime_spending_limit: "Spending over the wallet's life",
+  daily_spending_limit: "Spending today (UTC)",
+  daily_volume_limit: "Volume today incl. fees (UTC)",
+  call_limit: "Paid calls",
+};
+
+function computedLimits(params, st) {
+  const daily = st.day === today();
+  const out = {};
+  for (const [k, spent] of [
+    ["lifetime_spending_limit", st.spent_total],
+    ["daily_spending_limit", daily ? st.spent_day : 0],
+    ["daily_volume_limit", daily ? st.volume_day : 0],
+    ["call_limit", st.calls],
+  ]) {
+    const raw = params[k];
+    const l = typeof raw === "number" ? raw : (typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : null);
+    if (l != null) out[k] = { limit: l, spent, remaining: l - spent };
+  }
+  return out;
+}
+
+function renderLimits(w) {
+  const fromHost = S.limits && Object.keys(S.limits).length ? S.limits : null;
+  const lim = fromHost || computedLimits(w.config.params, w.state);
+  const st = w.state, eff = w.effective_state || st;
+  const daily = eff.day === today();
+  const inFlight = {
+    lifetime_spending_limit: eff.spent_total - st.spent_total,
+    daily_spending_limit: daily ? eff.spent_day - (st.day === eff.day ? st.spent_day : 0) : 0,
+    daily_volume_limit: daily ? eff.volume_day - (st.day === eff.day ? st.volume_day : 0) : 0,
+    call_limit: eff.calls - st.calls,
+  };
+  const keys = Object.keys(lim);
+  const box = $("w-limits");
+  const p = w.config.params;
+  const caps = ["payment_limit", "report_limit"].filter((k) => typeof p[k] === "number");
+  if (!keys.length && !caps.length) { clear(box, el("p", { class: "empty", style: "margin-top:12px", text: "This policy's parameters set no spending or call limit." })); return; }
+  const isCalls = (k) => k === "call_limit";
+  const fmt = (k, v) => (isCalls(k) ? String(v) : zec(v) + " ZEC");
+  const steps = keys.map((k) => {
+    const x = lim[k];
+    const used = x.limit > 0 ? Math.min(1, Math.max(0, x.spent / x.limit)) : 1;
+    const fl = inFlight[k] || 0;
+    return el("li", { class: "wf-step" + (used >= 1 ? " full" : ""), "data-limit": k },
+      el("div", { class: "wf-head" }, el("span", { class: "wf-label", text: LIMIT_LABELS[k] || k }), el("span", { class: "wf-value wf-value-budget", title: "Remaining", text: fmt(k, x.remaining) })),
+      el("span", { class: "meter", role: "meter", "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": Math.round(used * 100), "aria-label": (LIMIT_LABELS[k] || k) + " used" },
+        el("i", { class: "meter-fill", style: "width:" + Math.round(used * 100) + "%" })),
+      el("div", { class: "wf-sub" },
+        el("span", { class: "mono", text: k }),
+        el("span", {}, el("span", { class: "mono", text: fmt(k, x.spent) }), " spent of ", el("span", { class: "mono", text: fmt(k, x.limit) }),
+          fl > 0 ? el("span", { text: " · +" + fmt(k, fl) + " in flight" }) : null)));
+  });
+  const capSteps = caps.map((k) => el("li", { class: "wf-step", "data-limit": k },
+    el("div", { class: "wf-head" }, el("span", { class: "wf-label", text: "Largest single payment" }), el("span", { class: "wf-value", text: zec(p[k]) + " ZEC" })),
+    el("div", { class: "wf-sub" }, el("span", { class: "mono", text: k }), el("span", { text: "per request" }))));
+  clear(box,
+    el("ol", { class: "wf-steps" }, steps, capSteps),
+    el("p", { class: "hint wf-note", text: (fromHost ? "Figures from the host's view of the latest request" : "Figures computed here from the parameters and the settled state") + "; spent counts settled payments, in flight counts signed ones not yet final. Today is UTC day " + today() + "." }));
+}
+
+// The verdict track: 0 to 100, the range the policy denies in red, the range it allows in green, the score as a point.
+function verdict(score, denyBelow, allowAbove) {
+  const v = (bp) => Math.max(0, Math.min(100, Number(bp) / 100));
+  const s = v(score), d = denyBelow == null ? 0 : v(denyBelow), a = allowAbove == null ? 100 : v(allowAbove);
+  const zone = s < d ? "deny" : s >= a ? "allow" : "owner";
+  return el("div", { class: "verdict", "data-zone": zone },
+    el("div", { class: "verdict-meter", role: "meter", "aria-label": "Score", "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": s,
+      "aria-valuetext": "Score " + pct(score) + ". The policy denies below " + pct(denyBelow) + " and allows from " + pct(allowAbove) + "." + (zone === "owner" ? " You decide." : ""),
+      style: "--score:" + s + "%;--deny:" + d + "%;--allow:" + a + "%" },
+      el("span", { class: "verdict-score", text: pct(score) }),
+      el("div", { class: "verdict-track" },
+        el("span", { class: "verdict-range verdict-range-deny" }), el("span", { class: "verdict-range verdict-range-allow" }),
+        el("span", { class: "verdict-tick verdict-tick-deny" }), el("span", { class: "verdict-tick verdict-tick-allow" }),
+        el("span", { class: "verdict-marker" }))),
+    el("div", { class: "verdict-legend" }, el("span", { text: "Denies below " + pct(denyBelow) }), el("span", { text: "Allows from " + pct(allowAbove) })));
+}
+
+function renderHeld(w) {
+  const all = w.held || [];
+  const open = all.filter((h) => h.answered == null);
+  const past = all.filter((h) => h.answered != null);
+  const box = $("w-held");
+  const p = w.config.params;
+  $("s-held").hidden = !all.length;
+  if (!all.length) { clear(box); return; }
+  clear(box,
+    open.map((h) => el("div", { class: "approval held", "data-request": h.request_id },
+      el("p", { class: "small", text: "Your agent asked for a payment. The policy's decision model was unsure, so you decide. Nothing is paid until you allow it." }),
+      el("dl", { class: "facts" },
+        fact("Request", el("span", { title: h.request_id, text: short(h.request_id, 16) })),
+        fact("Question", h.question),
+        fact("Subject", h.subject),
+        fact("Asked", when(h.created_at))),
+      verdict(h.score, p.deny_below, p.allow_above),
+      el("p", { class: "approval-note", text: "Your answer is signed with your owner key and kept for this question and subject; the agent's next try of the request uses it." }),
+      el("div", { class: "btn-row" },
+        el("button", { type: "button", class: "btn btn-primary allow", onclick: (e) => answerHeld(e.currentTarget, h, true) }, "Allow"),
+        el("button", { type: "button", class: "btn btn-danger deny", onclick: (e) => answerHeld(e.currentTarget, h, false) }, "Deny")))),
+    !open.length ? el("p", { class: "small muted", text: "No request waits for you. When the policy's decision model is unsure, the request waits here for your answer." }) : null,
+    past.length ? el("ul", { class: "activity-list past" }, past.map((h) => el("li", {},
+      el("div", { class: "op-line" },
+        el("span", { class: "op-what" }, short(h.question, 48), " · ", el("span", { class: h.answered ? "st-settled" : "st-denied", text: h.answered ? "allowed by you" : "denied by you" }), " · " + pct(h.score)),
+        el("span", { class: "op-when", text: when(h.created_at) })),
+      el("div", { class: "hint mono", text: "request " + short(h.request_id, 16) + " · subject " + short(h.subject, 40) })))) : null);
+}
+
+async function answerHeld(btn, h, allow) {
+  const body = el("div", {},
+    el("dl", { class: "facts" },
+      fact("Request", short(h.request_id, 24)),
+      fact("Question", h.question),
+      fact("Subject", h.subject),
+      fact("Score", pct(h.score)),
+      fact("Answer", allow ? "allow" : "deny")),
+    el("p", { text: allow
+      ? "Allow: the policy treats this subject as passing this question from now on for this wallet."
+      : "Deny: the policy treats this subject as failing this question from now on for this wallet." }));
+  if (!await ask(allow ? "Allow this request?" : "Deny this request?", body, allow ? "Sign: allow" : "Sign: deny", !allow)) return;
+  await act(btn, async () => {
+    try {
+      await ownerPost("/owner/answers", { request_id: h.request_id, allow });
+      say("ok", (allow ? "Allowed" : "Denied") + " request " + h.request_id + ".");
+      await refresh();
+    } catch (e) { say("err", "The answer was not stored: " + e.message, true); }
+  });
+}
+
+// ----- parameters form -----
+
+function kindOf(v) {
+  if (typeof v === "boolean") return "bool";
+  if (typeof v === "number") return Number.isInteger(v) ? "int" : "num";
+  if (typeof v === "string") return "str";
+  if (Array.isArray(v)) {
+    if (v.every((x) => typeof x === "string")) return "strlist";
+    if (v.every((x) => typeof x === "number")) return "numlist";
+  }
+  return "json";
+}
+const KIND_LABEL = { bool: "yes / no", int: "whole number", num: "number", str: "text", strlist: "list, comma-separated", numlist: "numbers, comma-separated", json: "JSON" };
+
+function toInput(kind, v) {
+  switch (kind) {
+    case "bool": return !!v;
+    case "int": case "num": return String(v);
+    case "str": return v;
+    case "strlist": case "numlist": return v.join(", ");
+    default: return JSON.stringify(v, null, 2);
+  }
+}
+
+function parseNumber(s, integer) {
+  const t = s.trim().replace(/[_\s]/g, "");
+  if (!/^-?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(t)) return { error: "a number" };
+  const n = Number(t);
+  if (!Number.isFinite(n)) return { error: "a finite number" };
+  if (integer && !Number.isSafeInteger(n)) return { error: "a whole number" };
+  return { value: n };
+}
+
+function fromInput(kind, f) {
+  if (kind === "bool") return { value: f.input.checked };
+  const s = f.input.value;
+  switch (kind) {
+    case "int": return parseNumber(s, true);
+    case "num": return parseNumber(s, false);
+    case "str": return { value: s };
+    case "strlist": return { value: s.split(",").map((x) => x.trim()).filter((x) => x !== "") };
+    case "numlist": {
+      const out = [];
+      for (const part of s.split(",").map((x) => x.trim()).filter((x) => x !== "")) {
+        const r = parseNumber(part, false);
+        if (r.error) return { error: "numbers separated by commas" };
+        out.push(r.value);
+      }
+      return { value: out };
+    }
+    default:
+      try {
+        const v = JSON.parse(s);
+        const sameType = (v === null) === (f.orig === null) && Array.isArray(v) === Array.isArray(f.orig) && typeof v === typeof f.orig;
+        if (!sameType) {
+          return { error: "JSON of the same type as before" };
+        }
+        return { value: v };
+      } catch (e) { return { error: "valid JSON" }; }
+  }
+}
+
+function noteFor(key, kind, value) {
+  if (kind !== "int" && kind !== "num") return "";
+  if (typeof value !== "number") return "";
+  if (/limit$/.test(key)) return "= " + zec(value) + " ZEC";
+  if (/(below|above)$/.test(key)) return "= " + pct(value);
+  if (/(expires_at|_at)$/.test(key) && value > 1e9) return "= " + new Date(value * 1000).toUTCString();
+  return "";
+}
+
+function setField(f, v) {
+  f.orig = v;
+  f.kind = kindOf(v);
+  const x = toInput(f.kind, v);
+  if (f.kind === "bool") f.input.checked = x; else f.input.value = x;
+  f.dirty = false;
+  f.input.classList.remove("edited", "invalid");
+  updateNote(f);
+}
+
+function updateNote(f) {
+  const r = fromInput(f.kind, f);
+  f.input.classList.toggle("invalid", !!r.error);
+  if (r.error) f.input.setAttribute("aria-invalid", "true"); else f.input.removeAttribute("aria-invalid");
+  setText(f.note, r.error ? "Expected " + r.error + "." : noteFor(f.key, f.kind, r.value));
+}
+
+function buildForm(w) {
+  const params = w.config.params;
+  const box = $("p-form");
+  const fields = {};
+  const rows = [];
+  for (const [k, v] of Object.entries(params)) {
+    const kind = kindOf(v);
+    let input;
+    if (kind === "bool") input = el("input", { type: "checkbox", id: "p-" + k });
+    else if (kind === "json" || (kind === "str" && v.length > 50)) input = el("textarea", { id: "p-" + k, class: kind === "json" ? "mono" : "", rows: kind === "json" ? 4 : 2, spellcheck: "false" });
+    else input = el("input", { type: "text", id: "p-" + k, class: "mono", autocomplete: "off", spellcheck: "false" });
+    const note = el("div", { class: "note field-hint" });
+    const f = { key: k, kind, input, note, orig: v, dirty: false };
+    const onEdit = () => {
+      f.dirty = JSON.stringify(fromInput(f.kind, f).value) !== JSON.stringify(f.orig) || !!fromInput(f.kind, f).error;
+      f.input.classList.toggle("edited", f.dirty);
+      updateNote(f);
+    };
+    input.addEventListener("input", onEdit);
+    input.addEventListener("change", onEdit);
+    fields[k] = f;
+    const wide = kind === "json" || kind === "strlist" || kind === "numlist" || kind === "str";
+    rows.push(el("div", { class: "field" + (wide ? " wide" : ""), "data-key": k },
+      el("label", { for: "p-" + k }, humanKey(k), el("span", { class: "key", text: k + " · " + KIND_LABEL[kind] })),
+      input, note));
+    setField(f, v);
+  }
+  if (!rows.length) rows.push(el("p", { class: "empty wide", text: "This policy takes no parameters." }));
+  clear(box, rows);
+  S.form = { addr: w.profile.address, version: w.config.version, fields };
+}
+
+function renderForm(w) {
+  const c = w.config;
+  const sameKeys = S.form && S.form.addr === w.profile.address &&
+    JSON.stringify(Object.keys(S.form.fields)) === JSON.stringify(Object.keys(c.params));
+  if (!sameKeys) { buildForm(w); return; }
+  if (S.form.version === c.version) return;
+  // A newer version arrived: take its values, except where you are typing or have edited.
+  for (const [k, f] of Object.entries(S.form.fields)) {
+    if (f.dirty || document.activeElement === f.input) { f.orig = c.params[k]; continue; }
+    setField(f, c.params[k]);
+  }
+  S.form.version = c.version;
+}
+
+$("p-reset").onclick = () => {
+  if (!S.wallet) return;
+  buildForm(S.wallet);
+  setText($("p-msg"), "");
+};
+
+$("p-approve").onclick = async (ev) => {
+  const btn = ev.currentTarget;
+  const w = S.wallet;
+  if (!w || !S.form) return;
+  const current = w.config.params;
+  const next = {};
+  const errors = [];
+  const changes = [];
+  for (const [k, f] of Object.entries(S.form.fields)) {
+    const r = fromInput(f.kind, f);
+    if (r.error) { errors.push(k + ": expected " + r.error); continue; }
+    next[k] = r.value;
+    if (JSON.stringify(r.value) !== JSON.stringify(current[k])) changes.push([k, current[k], r.value]);
+  }
+  const pm = $("p-msg");
+  if (errors.length) { pm.className = "inline-msg err"; setText(pm, errors.join("\n")); return; }
+  if (!changes.length) { pm.className = "inline-msg"; setText(pm, "Nothing changed."); return; }
+  const body = el("div", {},
+    el("p", { text: "You sign version " + (w.config.version + 1) + " of " + w.profile.address + " with these changes:" }),
+    el("table", {}, changes.map(([k, a, b]) => el("tr", {},
+      el("td", { class: "mono", text: k }),
+      el("td", { class: "mono", text: JSON.stringify(a) }),
+      el("td", { text: "→" }),
+      el("td", { class: "mono", text: JSON.stringify(b) })))));
+  if (!await ask("Approve new version?", body, "Sign and send")) return;
+  await act(btn, async () => {
+    try {
+      const v = await ownerPost("/owner/wallets/" + enc(w.profile.address) + "/params", { params: next, base_version: S.form.version });
+      if (v && v.config) { S.wallet = v; buildForm(v); }
+      pm.className = "inline-msg ok";
+      setText(pm, "Approved version " + (v && v.config ? v.config.version : "?") + ".");
+      await refresh();
+    } catch (e) {
+      pm.className = "inline-msg err";
+      setText(pm, "The host did not take the new version: " + e.message);
+    }
+  });
+};
+
+// ----- owner actions -----
+
+$("b-pause").onclick = async (ev) => {
+  const w = S.wallet; if (!w) return;
+  if (!await ask("Pause this wallet?", "The host stops co-signing new payments for " + w.profile.address + ". A preparation the agent has not signed yet is cancelled. Signed transactions already sent can still settle; withdraw to stop those on the ledger.", "Sign: pause")) return;
+  await act(ev.currentTarget, async () => {
+    try { const v = await ownerPost("/owner/wallets/" + enc(w.profile.address) + "/pause"); say("ok", "Paused at version " + v.config.version + "."); await refresh(); }
+    catch (e) { say("err", "Pause failed: " + e.message, true); }
+  });
+};
+
+$("b-resume").onclick = async (ev) => {
+  const w = S.wallet; if (!w) return;
+  await act(ev.currentTarget, async () => {
+    try { const v = await ownerPost("/owner/wallets/" + enc(w.profile.address) + "/resume"); say("ok", "Resumed at version " + v.config.version + "."); await refresh(); }
+    catch (e) { say("err", "Resume failed: " + e.message, true); }
+  });
+};
+
+$("b-withdraw").onclick = async (ev) => {
+  const w = S.wallet; if (!w) return;
+  const amount = $("wd-amount").value.trim();
+  const to = $("wd-to").value.trim();
+  const dest = to || (S.owner && S.owner.address) || "your owner address";
+  if (amount && !/^\d*(\.\d{1,8})?$/.test(amount)) { const m = $("wd-msg"); m.className = "inline-msg err"; setText(m, "Write the amount in ZEC, at most 8 decimals."); return; }
+  const text = (amount ? "Withdraw " + amount + " ZEC" : "Withdraw everything (" + zec(w.balance_zat) + " ZEC less the fee)") +
+    " from " + w.profile.address + " to " + dest + "?\n\nThe console signs with your owner key and sends the transaction to the node. The host's consent is not needed. A payment the agent and the host signed from the same coins can no longer settle.";
+  if (!await ask("Withdraw through the owner branch?", text, "Sign and send")) return;
+  await act(ev.currentTarget, async () => {
+    const m = $("wd-msg");
+    try {
+      const body = {};
+      if (amount) body.amount_zec = amount;
+      if (to) body.to = to;
+      const v = await ownerPost("/owner/wallets/" + enc(w.profile.address) + "/withdraw", body);
+      m.className = "inline-msg ok";
+      setText(m, "Sent " + v.amount + " ZEC (fee " + zec(v.fee_zat) + " ZEC) in " + v.txid + ". It counts once the node mines it.");
+      $("wd-amount").value = "";
+      await refresh();
+    } catch (e) { m.className = "inline-msg err"; setText(m, "Withdrawal failed: " + e.message); }
+  });
+};
+
+$("b-close").onclick = async (ev) => {
+  const w = S.wallet; if (!w) return;
+  const dest = (S.owner && S.owner.address) || "your owner address";
+  const body = el("div", {},
+    el("p", { text: "Closing " + w.profile.address + " does three things, each signed with your owner key:" }),
+    el("ol", {},
+      el("li", { text: "pauses the wallet, if it is not paused yet;" }),
+      el("li", { text: "sweeps all of its funds (" + zec(w.balance_zat) + " ZEC, less the fee) to your owner address " + dest + ";" }),
+      el("li", { text: "approves a final version that marks the wallet closed." })),
+    el("p", {}, el("b", { text: "This cannot be undone." }), " The host will never co-sign for this wallet again, and the wallet cannot be reopened."));
+  if (!await ask("Close this wallet for good?", body, "Close and sweep", true)) return;
+  await act(ev.currentTarget, async () => {
+    try {
+      const v = await ownerPost("/owner/wallets/" + enc(w.profile.address) + "/close");
+      say("ok", "Closed at version " + v.version + "." + (v.sweep ? " Swept " + zec(v.sweep.amount_zat) + " ZEC in " + v.sweep.txid + "." : " There was nothing to sweep."), true);
+      await refresh();
+    } catch (e) { say("err", "Close failed: " + e.message + "\nSome steps may have happened already; the wallet view shows its state.", true); }
+  });
+};
+
+// ----- history and trace -----
+
+function statusWord(s) { return el("span", { class: "st-" + s, text: String(s).replace(/_/g, " ") }); }
+
+function renderOps(w) {
+  const ops = sortedOps(w);
+  const t = $("w-ops");
+  const tr = $("trace");
+  if (!ops.length) { clear(t, el("li", { class: "empty", text: "No request yet. Each agent request appears here with its decision and receipt." })); t.after(tr); return; }
+  let placed = false;
+  clear(t, ops.map((o) => {
+    const open = o.request_id === S.traceId;
+    const li = el("li", { class: "op" + (open ? " open" : ""), "data-request": o.request_id, onclick: (e) => { if (!e.target.closest("#trace")) openTrace(o.request_id); } },
+      el("div", { class: "op-line" },
+        el("span", { class: "op-what" }, (o.op || "transfer") + " · ", statusWord(o.status), " · ", el("span", { class: "mono", text: zec(o.amount_zat) + " ZEC" })),
+        el("span", { class: "op-when", text: when(o.created_at) }),
+        open ? null : el("button", { type: "button", class: "link-btn op-open", "aria-expanded": "false" }, "Open")),
+      el("dl", { class: "facts receipt-facts pairs" },
+        el("dt", { text: "To" }), el("dd", { title: o.to || "", text: compact(o.to, 8, 6) }),
+        el("dt", { text: "Txid" }), el("dd", { title: o.txid || "", text: o.txid ? compact(o.txid, 8, 6) : "—" }),
+        el("dt", { text: "Fee" }), el("dd", { text: o.fee_zat == null ? "—" : zec(o.fee_zat) + " ZEC" }),
+        el("dt", { text: "Request" }), el("dd", { title: o.request_id, text: short(o.request_id, 8) + " · attempt " + o.attempt + " · sends " + o.sends }),
+        o.code || o.message ? el("dt", { class: o.status === "denied" ? "refusal" : "", text: o.status === "denied" ? "Refused" : "Code" }) : null,
+        o.code || o.message ? el("dd", { class: "wide" + (o.status === "denied" ? " refusal" : "") }, o.code ? el("span", { class: "mono", text: o.code }) : null, o.message ? el("span", { class: "op-message", text: (o.code ? " — " : "") + o.message }) : null) : null));
+    if (open) { li.append(tr); placed = true; }
+    return li;
+  }));
+  if (!placed) t.after(tr);
+}
+
+async function openTrace(id) {
+  if (S.traceId === id) { S.traceId = null; S.trace = null; render(); return; }
+  S.traceId = id; S.trace = null; S.traceError = null;
+  render();
+  await loadTrace(id, false);
+  render();
+}
+
+function kvRows(pairs) {
+  return el("dl", { class: "facts" }, pairs.filter((p) => p).map(([k, v]) => fact(k, v instanceof Node ? v : v == null ? "—" : String(v), v instanceof Node ? "plain" : null)));
+}
+
+function step(label, value, ...rest) {
+  return el("li", { class: "wf-step" }, el("div", { class: "wf-head" }, el("span", { class: "wf-label", text: label }), value), rest);
+}
+
+function traceEntry(t, params) {
+  switch (t.fn) {
+    case "marketplace_search":
+      return step("Marketplace search", el("span", { class: "wf-fn", text: "marketplace_search" }),
+        el("div", { class: "small" }, "for ", el("span", { class: "mono", text: JSON.stringify(t.query) })),
+        el("div", { class: "chips" }, (t.results || []).length ? (t.results || []).map((r) => el("span", { class: "chip", text: r })) : el("span", { class: "hint", text: "no results" })));
+    case "fetch":
+      return step("Fetch", el("span", { class: "wf-fn", text: "HTTP " + t.status + " · " + t.bytes + " bytes" }),
+        el("div", { class: "mono small", style: "overflow-wrap:anywhere", text: t.url }));
+    case "decision": {
+      const out = String(t.outcome);
+      return step("Decision", el("span", { class: "wf-value " + (/^allowed/.test(out) ? "outcome-allowed" : /^denied/.test(out) ? "outcome-denied" : ""), text: out.replace(/_/g, " ") }),
+        kvRows([["Question", t.question], ["Subject", t.subject], ["Score", pct(t.score)], ["Thresholds", "denied below " + pct(t.deny_below) + ", allowed at or above " + pct(t.allow_above)],
+          ["Model", t.model], ["Your answer", t.owner_answer == null ? "none" : (t.owner_answer ? "allow" : "deny")]]),
+        t.score != null ? verdict(t.score, t.deny_below, t.allow_above) : null);
+    }
+    case "price":
+      return step("Price", el("span", { class: "wf-fn", text: "price" }), el("div", { class: "mono small", text: t.asset + " " + t.amount + " → value " + t.value }));
+    case "new_decision_context":
+      return step("New decision context", null, el("div", { class: "hint", text: "Evidence gathered before this point is not used by later decisions." }));
+    default:
+      return step(t.fn || "entry", null, el("pre", { class: "well", text: JSON.stringify(t, null, 2) }));
+  }
+}
+
+function renderTrace() {
+  const box = $("trace");
+  box.hidden = !S.traceId;
+  if (!S.traceId) return;
+  const head = el("div", { class: "trace-head" },
+    el("h3", {}, "Request ", el("span", { class: "mono", text: S.traceId })),
+    el("button", { type: "button", class: "btn btn-sm", onclick: () => { S.traceId = null; S.trace = null; render(); } }, "Close"));
+  if (S.traceError) { clear(box, head, el("p", { class: "inline-msg err", text: S.traceError })); return; }
+  if (!S.trace) { clear(box, head, el("p", { class: "empty", text: "Loading…" })); return; }
+  const op = S.trace.operation || {};
+  const sum = S.trace.summary || {};
+  const req = (op.request && op.request.payload) || {};
+  const trace = op.trace || [];
+  clear(box, head,
+    kvRows([
+      ["Status", el("span", {}, statusWord(sum.status), sum.code ? el("span", { class: "mono", text: " " + sum.code }) : null)],
+      sum.message ? ["Message", sum.message] : null,
+      ["To", req.to],
+      ["Amount", zec(req.amount) + " ZEC"],
+      ["Fee", sum.fee_zat == null ? "—" : zec(sum.fee_zat) + " ZEC"],
+      ["Agent's arguments", JSON.stringify(req.args || {})],
+      ["Request expires", when(req.expires_at)],
+      ["Txid", sum.txid],
+      (sum.lapsed_txids || []).length ? ["Lapsed txids", sum.lapsed_txids.join("\n")] : null,
+      op.receipt ? ["Receipt", JSON.stringify(op.receipt)] : null,
+      ["Attempt / sends", sum.attempt + " / " + sum.sends],
+      ["Updated", when(sum.updated_at)],
+    ]),
+    el("h3", { class: "sub-title", style: "margin-top:16px;margin-bottom:0", text: "Policy trace (" + trace.length + (trace.length === 1 ? " step" : " steps") + ", in order)" }),
+    trace.length ? el("ol", { class: "wf-steps trace-steps" }, trace.map((t) => traceEntry(t)))
+      : el("p", { class: "empty", style: "margin-top:6px", text: "No trace: the request ended before the policy ran, or the policy needed no host call." }));
+}
+
+// ----- start -----
+
+(function start() {
+  const m = /^#w=(.+)$/.exec(location.hash);
+  if (m) { try { S.sel = decodeURIComponent(m[1]); } catch (e) { S.sel = null; } }
+  render();
+  refresh();
+  setInterval(refresh, REFRESH_MS);
+})();
+</script>
+</body>
+</html>

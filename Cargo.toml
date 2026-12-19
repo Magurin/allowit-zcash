@@ -1,0 +1,33 @@
+﻿[workspace]
+resolver = "3"
+members = ["crates/rail", "crates/policy", "crates/host", "crates/cli", "crates/seller", "crates/shielded", "crates/venue"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+rust-version = "1.91"
+
+# Orchard proving and FROST arithmetic are unusably slow unoptimized: the heavy crypto crates build
+# with full optimization in the dev profile too.
+[profile.dev.package.halo2_proofs]
+opt-level = 3
+[profile.dev.package.halo2_gadgets]
+opt-level = 3
+[profile.dev.package.halo2_poseidon]
+opt-level = 3
+[profile.dev.package.orchard]
+opt-level = 3
+[profile.dev.package.pasta_curves]
+opt-level = 3
+[profile.dev.package.reddsa]
+opt-level = 3
+[profile.dev.package.sinsemilla]
+opt-level = 3
+[profile.dev.package.ff]
+opt-level = 3
+[profile.dev.package.group]
+opt-level = 3
+[profile.dev.package.blake2b_simd]
+opt-level = 3
+[profile.dev.package.frost-core]
+opt-level = 3

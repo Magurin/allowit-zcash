@@ -1,0 +1,12 @@
+target/
+node_modules/
+dist/
+.env
+.env.*
+*.keystore
+*.key
+*.share
+keystore/
+localnet/data/
+.DS_Store
+__pycache__/

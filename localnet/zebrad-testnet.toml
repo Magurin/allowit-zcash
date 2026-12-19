@@ -1,0 +1,18 @@
+# Zebra on the public Zcash testnet for the Allowit Zcash model (localnet/testnet.ps1).
+#
+# The node syncs the testnet from its peers (heights past 4.7 million; NU8 from 4,726,000) and
+# keeps its state in the Docker volume allowit-zcash-zebra-testnet-state. The model needs the
+# RPC only: no mining section. The RPC listens where the Regtest node's does, so the host, the
+# seller, the CLI and the scenario runner keep their default --rpc; only one node runs at a time.
+
+[network]
+network = "Testnet"
+listen_addr = "0.0.0.0:18233"
+
+[state]
+ephemeral = false
+cache_dir = "/home/zebra/.cache/zebra"
+
+[rpc]
+listen_addr = "0.0.0.0:18232"
+enable_cookie_auth = false

@@ -1,0 +1,4 @@
+# Policy source files are hashed byte for byte: keep LF everywhere so the hash does not change with
+# the checkout platform.
+* text=auto eol=lf
+*.ps1 text eol=crlf

@@ -1,0 +1,24 @@
+# Zebra on Regtest for the Allowit Zcash model.
+#
+# Regtest disables proof of work and allows transparent coinbase outputs to be spent to transparent
+# outputs (Zebra's default for Regtest). The miner address is replaced at start by localnet/start.ps1
+# with the address of the local faucet key.
+
+[network]
+network = "Regtest"
+listen_addr = "127.0.0.1:18344"
+
+[network.testnet_parameters.activation_heights]
+NU5 = 1
+NU6 = 1
+
+[mining]
+miner_address = "MINER_ADDRESS"
+
+[state]
+ephemeral = false
+cache_dir = "/home/zebra/.cache/zebra"
+
+[rpc]
+listen_addr = "0.0.0.0:18232"
+enable_cookie_auth = false

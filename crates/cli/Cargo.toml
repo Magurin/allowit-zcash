@@ -1,0 +1,31 @@
+[package]
+name = "allowit-zcash-cli"
+version = "0.1.0"
+description = "azc: the owner's and the agent's command line for the standalone Allowit Zcash model"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "azc"
+path = "src/main.rs"
+
+[dependencies]
+allowit-zcash = { path = "../rail" }
+allowit-zcash-host = { path = "../host" }
+allowit-zcash-seller = { path = "../seller" }
+allowit-zcash-shielded = { path = "../shielded" }
+anyhow = "1"
+axum = "0.8"
+clap = { version = "4", features = ["derive", "env"] }
+frost-core = "=3.0.0"
+hex = "0.4"
+rand = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
+ureq = { version = "3", features = ["json"] }
+
+[dev-dependencies]
+orchard = "=0.17.0"
+tower = { version = "0.5", features = ["util"] }

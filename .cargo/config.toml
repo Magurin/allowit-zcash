@@ -1,0 +1,3 @@
+﻿# The MSVC linker prints a line for every library it creates; rustc reports it as a warning.
+[target.'cfg(windows)']
+rustflags = ["-A", "linker_messages"]
