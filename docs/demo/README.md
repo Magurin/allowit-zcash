@@ -81,11 +81,12 @@ wallet. For a recording, a terminal of at least 120 columns keeps the proof line
 ## Setup on a fresh machine
 
 Windows 10 or 11 with PowerShell 5.1 or later, 16 GB of RAM (the node container takes up to 2 GB), about 10 GB free.
+Linux and macOS (PowerShell 7, untested there): see [Installation & running](../../README.md#4-installation--running).
 
 1. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) and start it.
 2. Install Rust with [rustup](https://rustup.rs); the toolchain (1.98.0, with rustfmt and clippy) is pinned in
    `rust-toolchain.toml` and installed on the first build. The MSVC build tools come with the rustup installer.
-3. Get the repository (private: `Magurin/Allowit_zCash`) and open PowerShell at its root.
+3. Get the repository (`git clone https://github.com/Magurin/allowit-zcash.git`) and open PowerShell at its root.
 4. If scripts are blocked: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, or run
    `powershell -ExecutionPolicy Bypass -File localnet/demo.ps1`.
 5. Run `./localnet/demo.ps1`. The first run pulls `zfnd/zebra:8.0.1`, creates the Regtest faucet key in

@@ -7,6 +7,7 @@
 # -Network testnet: the host and the seller on the public testnet (the node from
 # localnet/testnet.ps1), with their data in localnet/data/testnet; the seller without a shielded
 # pay-to (Custody Z is not served on the testnet).
+# Runs under Windows PowerShell 5.1 and PowerShell 7 (pwsh) on Windows, Linux and macOS.
 param(
     [Parameter(Position = 0)][ValidateSet('start', 'stop', 'status')][string]$Action = 'start',
     [switch]$Faults,
@@ -19,12 +20,31 @@ $data = Join-Path $root 'localnet/data'
 if ($Network -eq 'testnet') { $data = Join-Path $data 'testnet' }
 $logs = Join-Path $data 'logs'
 $bin = Join-Path $root 'target/debug'
+# $IsWindows does not exist in Windows PowerShell 5.1; this test works in both.
+$onWindows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+$exe = if ($onWindows) { '.exe' } else { '' }
 $health = 'http://127.0.0.1:8402/health', 'http://127.0.0.1:8404/health', 'http://127.0.0.1:8401/health'
 
 function Stop-Services {
     foreach ($name in 'azc-host', 'azc-seller', 'azc-venue') {
         Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     }
+}
+
+# Starts target/debug/azc-<name> in the background with its output in <logs>/<name>.out.log and
+# <name>.log. Arguments with spaces are quoted: Start-Process joins the list into one command line.
+function Start-AzcService([string]$name, [string[]]$arguments) {
+    $quoted = foreach ($a in $arguments) { if ($a -match '\s') { '"' + $a + '"' } else { $a } }
+    $opts = @{
+        PassThru               = $true
+        FilePath               = Join-Path $bin "azc-$name$exe"
+        ArgumentList           = $quoted
+        RedirectStandardOutput = Join-Path $logs "$name.out.log"
+        RedirectStandardError  = Join-Path $logs "$name.log"
+    }
+    # -WindowStyle exists on Windows only.
+    if ($onWindows) { $opts.WindowStyle = 'Hidden' }
+    Start-Process @opts
 }
 
 if ($Action -eq 'stop') { Stop-Services; Write-Output 'stopped'; return }
@@ -45,20 +65,14 @@ try {
     cargo build -q -p allowit-zcash-host -p allowit-zcash-seller -p allowit-zcash-venue -p allowit-zcash-cli 2>&1 | Out-Null
     $sellerArgs = @('--data-dir', (Join-Path $data 'seller'))
     if ($Network -eq 'testnet') { $sellerArgs += '--network', 'testnet' } else { $sellerArgs += '--shielded' }
-    $seller = Start-Process -PassThru -WindowStyle Hidden -FilePath (Join-Path $bin 'azc-seller.exe') `
-        -ArgumentList $sellerArgs `
-        -RedirectStandardOutput (Join-Path $logs 'seller.out.log') -RedirectStandardError (Join-Path $logs 'seller.log')
+    $seller = Start-AzcService 'seller' $sellerArgs
     $venueArgs = @('--data-dir', (Join-Path $data 'venue'))
     if ($Faults) { $venueArgs += '--allow-faults' }
-    $venue = Start-Process -PassThru -WindowStyle Hidden -FilePath (Join-Path $bin 'azc-venue.exe') `
-        -ArgumentList $venueArgs `
-        -RedirectStandardOutput (Join-Path $logs 'venue.out.log') -RedirectStandardError (Join-Path $logs 'venue.log')
+    $venue = Start-AzcService 'venue' $venueArgs
     $hostArgs = @('--data-dir', (Join-Path $data 'host'))
     if ($Network -eq 'testnet') { $hostArgs += '--network', 'testnet' }
     if ($Faults) { $hostArgs += '--allow-faults' }
-    $hostProc = Start-Process -PassThru -WindowStyle Hidden -FilePath (Join-Path $bin 'azc-host.exe') `
-        -ArgumentList $hostArgs `
-        -RedirectStandardOutput (Join-Path $logs 'host.out.log') -RedirectStandardError (Join-Path $logs 'host.log')
+    $hostProc = Start-AzcService 'host' $hostArgs
     foreach ($u in $health) {
         $ok = $false
         foreach ($i in 1..40) {

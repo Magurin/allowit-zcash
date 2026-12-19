@@ -1,13 +1,15 @@
 ﻿# Starts the local Zcash network: one Zebra node on Regtest in Docker, RPC on 127.0.0.1:18232.
 #
-#   powershell -File localnet/start.ps1            start (or keep) the node
-#   powershell -File localnet/start.ps1 -Reset     delete the chain and start again
+#   ./localnet/start.ps1            start (or keep) the node
+#   ./localnet/start.ps1 -Reset     delete the chain and start again
 #
 # Block rewards go to the faucet key in localnet/data/faucet.key (created on first start).
 #
 # One node at a time (16 GB), and both nodes publish their RPC on 127.0.0.1:18232: it refuses to
 # start while the testnet node allowit-zcash-zebra-testnet of localnet/testnet.ps1 runs. Stop
-# that one first (powershell -File localnet/testnet.ps1 -Stop).
+# that one first (./localnet/testnet.ps1 -Stop).
+#
+# Runs under Windows PowerShell 5.1 and PowerShell 7 (pwsh) on Windows, Linux and macOS.
 
 param([switch]$Reset)
 $ErrorActionPreference = 'Stop'
@@ -18,7 +20,7 @@ $testnet = 'allowit-zcash-zebra-testnet'
 $image = 'zfnd/zebra:8.0.1'
 
 if (docker ps --filter "name=^$testnet$" --filter 'status=running' --format '{{.Names}}') {
-    throw "the testnet node $testnet is running: one node at a time. Stop it first (powershell -File localnet/testnet.ps1 -Stop), then run this again."
+    throw "the testnet node $testnet is running: one node at a time. Stop it first (./localnet/testnet.ps1 -Stop), then run this again."
 }
 New-Item -ItemType Directory -Force $data | Out-Null
 

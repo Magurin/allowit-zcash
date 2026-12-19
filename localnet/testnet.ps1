@@ -1,14 +1,16 @@
 # Starts Zebra on the public Zcash testnet in Docker, RPC on 127.0.0.1:18232, state in the volume
 # allowit-zcash-zebra-testnet-state (kept across restarts), and shows the sync progress.
 #
-#   powershell -File localnet/testnet.ps1            start (or keep) the node, print the progress once
-#   powershell -File localnet/testnet.ps1 -Wait      start, then print the progress every 60 s until synced
-#   powershell -File localnet/testnet.ps1 -Status    print the progress only
-#   powershell -File localnet/testnet.ps1 -Stop      stop the node (the volume stays)
+#   ./localnet/testnet.ps1            start (or keep) the node, print the progress once
+#   ./localnet/testnet.ps1 -Wait      start, then print the progress every 60 s until synced
+#   ./localnet/testnet.ps1 -Status    print the progress only
+#   ./localnet/testnet.ps1 -Stop      stop the node (the volume stays)
 #
 # One node at a time (16 GB): it refuses to start while the Regtest node allowit-zcash-zebra runs.
 # Stop that one first (docker stop allowit-zcash-zebra) and start it again later with
 # localnet/start.ps1. A first sync takes hours and tens of GB of disk.
+#
+# Runs under Windows PowerShell 5.1 and PowerShell 7 (pwsh) on Windows, Linux and macOS.
 
 param([switch]$Wait, [switch]$Status, [switch]$Stop)
 $ErrorActionPreference = 'Stop'

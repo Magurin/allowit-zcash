@@ -6,7 +6,8 @@
 #   ./localnet/demo.ps1 -Act 5                   one act (acts 2, 3, 4 and 7 set up act 1 briefly)
 #   ./localnet/demo.ps1 -NoColor -Record <file>  plain output, also written to <file> (UTF-8)
 #   ./localnet/demo.ps1 -KeepRunning             leave the services up (for the owner console)
-# Any other arguments go to azc-demo as they are (see `target/debug/azc-demo.exe --help`).
+# Any other arguments go to azc-demo as they are (see `target/debug/azc-demo --help`).
+# Runs under Windows PowerShell 5.1 and PowerShell 7 (pwsh) on Windows, Linux and macOS.
 #
 # It checks Docker and the Regtest node (starts it with start.ps1 when it is not running; refuses
 # while the testnet node runs), stops the services, builds, starts them with fresh state
@@ -26,6 +27,11 @@ $node = 'allowit-zcash-zebra'
 $testnet = 'allowit-zcash-zebra-testnet'
 # One build job at a time on this machine; services.ps1 builds too (a no-op after the build below).
 $env:CARGO_BUILD_JOBS = '2'
+# $IsWindows does not exist in Windows PowerShell 5.1; this test works in both.
+$onWindows = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
+$exe = if ($onWindows) { '.exe' } else { '' }
+# The PowerShell that runs this script (powershell.exe or pwsh), for the child scripts.
+$shell = (Get-Process -Id $PID).Path
 
 function Fail([string]$message) {
     Write-Host "demo: $message" -ForegroundColor Red
@@ -40,7 +46,7 @@ if (docker ps --filter "name=^$testnet$" --filter 'status=running' --format '{{.
 }
 if (-not (docker ps --filter "name=^$node$" --filter 'status=running' --format '{{.Names}}')) {
     Write-Output "The Regtest node $node is not running: starting it (localnet/start.ps1)."
-    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'start.ps1')
+    & $shell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'start.ps1')
     if ($LASTEXITCODE -ne 0) { Fail 'the Regtest node did not start; see the lines above.' }
 }
 $body = '{"jsonrpc":"1.0","id":"demo","method":"getblockcount","params":[]}'
@@ -67,14 +73,16 @@ try {
     if ($Record) { $demoArgs += '--record', $Record }
     if ($Rest) { $demoArgs += $Rest }
     $started = Get-Date
-    & (Join-Path $root 'target/debug/azc-demo.exe') @demoArgs
+    & (Join-Path $root "target/debug/azc-demo$exe") @demoArgs
     $code = $LASTEXITCODE
     $seconds = [int]((Get-Date) - $started).TotalSeconds
 
     Write-Output ''
     Write-Output "azc-demo exited with $code after $seconds s."
     Write-Output 'Owner console (the demo''s owner key is localnet/data/demo/keys/owner.key):'
-    Write-Output '  target\debug\azc.exe --keys localnet\data\demo\keys console --owner owner   # then open http://127.0.0.1:8403'
+    $azc = [IO.Path]::Combine('target', 'debug', "azc$exe")
+    $demoKeys = [IO.Path]::Combine('localnet', 'data', 'demo', 'keys')
+    Write-Output "  $azc --keys $demoKeys console --owner owner   # then open http://127.0.0.1:8403"
     if ($KeepRunning) {
         Write-Output 'The services keep running (stop them with: ./localnet/services.ps1 stop).'
     } else {
