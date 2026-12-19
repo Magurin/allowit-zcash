@@ -155,7 +155,9 @@ actions), payment and sweep 10,000 (2 actions each).
   frost-rerandomized 0.6 and pasta_curves 0.5, incompatible with orchard 0.17), and there is no
   `frost-redpallas` on crates.io. The spike implements the ciphersuite on `frost-core` 3.0.0 itself
   (`frost_pallas.rs`, about 200 lines). Its hash personalizations follow the old reddsa
-  `frost-redpallas` naming, not a published standard.
+  `frost-redpallas` naming, not a published standard. *Later (2026-12-20):* this missed `reddsa` 0.5.2,
+  whose `frost` feature is on `frost-rerandomized` 3.0.0 (with `pasta_curves` 0.5); Custody Z now uses its
+  ciphersuite and `frost_pallas.rs` holds only the conversions (see the architecture's risks of Custody Z).
 - **The randomizer is fixed by the PCZT.** Orchard's IO finalizer picks alpha before anyone signs, so
   `frost_rerandomized::sign` with an externally supplied randomizer is the only path; that function
   is deprecated in 3.0.0 (the preferred API derives the randomizer from the commitments, which

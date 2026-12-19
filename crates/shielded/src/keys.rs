@@ -33,9 +33,9 @@ use pasta_curves::pallas;
 use rand::{rand_core::UnwrapErr, rngs::SysRng};
 use rand_core_06::{OsRng, RngCore};
 
-use crate::frost_pallas::{PallasBlake2b512, scalar_from_wide, spendauth_basepoint};
+use crate::frost_pallas::{PallasBlake2b512, frost_scalar, scalar_from_wide, spendauth_basepoint};
 
-/// The FROST ciphersuite of the wallet.
+/// The FROST ciphersuite of the wallet: the Zcash Foundation's FROST(Pallas, BLAKE2b-512).
 pub type Frost = PallasBlake2b512;
 
 /// The owner's whole key. It never leaves the owner's process.
@@ -141,7 +141,7 @@ impl OwnerKey {
     /// Splits `ask` 2-of-2: identifier 1 is the agent, identifier 2 the server. Each share is
     /// checked against the dealer's commitment, and the group key against `ak`.
     pub fn split(&self) -> Result<Split> {
-        let key = frost_core::SigningKey::<Frost>::from_scalar(self.ask)
+        let key = frost_core::SigningKey::<Frost>::from_scalar(frost_scalar(&self.ask))
             .map_err(|e| anyhow!("signing key: {e}"))?;
         let (shares, public) =
             frost_core::keys::split(&key, 2, 2, IdentifierList::Default, &mut OsRng)
@@ -372,7 +372,83 @@ mod tests {
         }
     }
 
-    /// `frost-core` 3.0.0 serializes every FROST object of our own ciphersuite and reads it
+    /// Key packages written before the move to the Zcash Foundation's ciphersuite (by this
+    /// repository's own FROST(Pallas, BLAKE2b-512) code at commit 42b5d8a, for the owner key
+    /// derived below): the share format is unchanged (same ciphersuite id, same encodings), so
+    /// stored shares and sealed activations load, re-encode to the same bytes and still sign.
+    mod stored_before_zf {
+        pub const AK: &str = "7bb47f1208c24184aca46bd1f671be532d4f6f4b4ba7bc79c2a0961d8ab02803";
+        pub const AGENT: &str = "00ffbdabd201000000000000000000000000000000000000000000000000000000000000009e38079584a35b10f6171fe5a53a5db64f9e776d7b68361418e023a17a88ab31a2ad411ccdd9f689bb330f2abd18f5ae963d42d7a2d941c33d40840e4a57f7187bb47f1208c24184aca46bd1f671be532d4f6f4b4ba7bc79c2a0961d8ab0280302";
+        pub const SERVER: &str = "00ffbdabd2020000000000000000000000000000000000000000000000000000000000000029aaf5133dd8cd517bc34ceaa7cb20b4357a4d68e4d3bf914649838244a94c2cf98140194325fe62964c6c391369e5ca1c189e0bbadd80e7d4ccdab543bdb9277bb47f1208c24184aca46bd1f671be532d4f6f4b4ba7bc79c2a0961d8ab0280302";
+        pub const PUBLIC: &str = "00ffbdabd2020100000000000000000000000000000000000000000000000000000000000000a2ad411ccdd9f689bb330f2abd18f5ae963d42d7a2d941c33d40840e4a57f7180200000000000000000000000000000000000000000000000000000000000000f98140194325fe62964c6c391369e5ca1c189e0bbadd80e7d4ccdab543bdb9277bb47f1208c24184aca46bd1f671be532d4f6f4b4ba7bc79c2a0961d8ab028030102";
+        /// `alpha = scalar_from_wide([3; 64])`, sighash `[9; 32]`, signed by the old code.
+        pub const RK: &str = "137beb66a6016cbd6b40ab7509ef7f7610d8c944688ae1e6c2351c12ccb7ef07";
+        pub const SIG: &str = "582b4f2c3802ade1e3a627ac762b2a15b0c6a66bcc440d74c2837d84f60c473a37018d5b812cf3c4a489eaecc7f93d4dce03e8a439cca788ed89358ddf244b17";
+    }
+
+    #[test]
+    fn shares_stored_before_the_zf_ciphersuite_still_load_and_sign() {
+        use stored_before_zf as old;
+        let root = KeyPair::from_secret_bytes([5; 32]).unwrap();
+        let agent_pk = KeyPair::from_secret_bytes([6; 32]).unwrap().public();
+        let server_pk = KeyPair::from_secret_bytes([7; 32]).unwrap().public();
+        let owner = OwnerKey::derive(&root, "regtest", &agent_pk, &server_pk, 0);
+        assert_eq!(hex::encode(owner.ak_bytes()), old::AK);
+
+        let agent = key_package_from_hex(old::AGENT).unwrap();
+        let server = key_package_from_hex(old::SERVER).unwrap();
+        let public = public_package_from_hex(old::PUBLIC).unwrap();
+        assert_eq!(key_package_to_hex(&agent).unwrap(), old::AGENT);
+        assert_eq!(key_package_to_hex(&server).unwrap(), old::SERVER);
+        assert_eq!(public_package_to_hex(&public).unwrap(), old::PUBLIC);
+        assert_eq!(*agent.identifier(), agent_id());
+        assert_eq!(*server.identifier(), server_id());
+        assert_eq!(
+            public.verifying_key().serialize().unwrap(),
+            owner.ak_bytes()
+        );
+        // The two shares interpolate to the owner's ask: 2·s1 − s2 = ask.
+        let two = pallas::Scalar::from(2u64);
+        let ask = two * share_scalar(&agent).unwrap() - share_scalar(&server).unwrap();
+        assert_eq!(ask, owner.ask);
+
+        let alpha = scalar_from_wide(&[3; 64]);
+        let rk = crate::sign::randomized_key(&public, &alpha).unwrap();
+        assert_eq!(hex::encode(rk), old::RK);
+        let sig: [u8; 64] = hex::decode(old::SIG).unwrap().try_into().unwrap();
+        crate::sign::verify_spend_auth(&rk, &[9; 32], &sig).unwrap();
+
+        let sig =
+            crate::sign::sign_two_of_two(&agent, &server, &public, &alpha, &rk, &[9; 32]).unwrap();
+        crate::sign::verify_spend_auth(&rk, &[9; 32], &sig).unwrap();
+    }
+
+    /// A split by the ZF ciphersuite has the shape the host and the profile check: group key
+    /// `ak` (ỹ = 0, so the ciphersuite's even-Y step leaves it as is), verifying shares of the
+    /// shares, and `2·VS1 − VS2 = ak`.
+    #[test]
+    fn a_zf_split_has_the_checked_shape() {
+        for _ in 0..8 {
+            let owner = OwnerKey::generate();
+            let split = owner.split().unwrap();
+            let vs = |k: &KeyPackage<Frost>| {
+                <[u8; 32]>::try_from(k.verifying_share().serialize().unwrap()).unwrap()
+            };
+            for k in [&split.agent, &split.server] {
+                assert_eq!(
+                    (spendauth_basepoint() * share_scalar(k).unwrap()).to_bytes(),
+                    vs(k)
+                );
+                assert_eq!(*k.min_signers(), 2);
+            }
+            let point = |b: [u8; 32]| Option::<pallas::Point>::from(pallas::Point::from_bytes(&b));
+            let two = pallas::Scalar::from(2u64);
+            let ak = point(vs(&split.agent)).unwrap() * two - point(vs(&split.server)).unwrap();
+            assert_eq!(ak.to_bytes(), owner.ak_bytes());
+        }
+    }
+
+    /// `frost-core` 3.0.0 serializes every FROST object of the ciphersuite and reads it
     /// back (the fact Z11.1 had to show).
     #[test]
     fn frost_objects_round_trip_through_hex() {

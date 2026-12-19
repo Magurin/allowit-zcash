@@ -70,9 +70,10 @@ wallet. For a recording, a terminal of at least 120 columns keeps the proof line
 - **Mock swap venue.** `azc-venue` imitates the NEAR Intents 1Click API: the ZEC deposit is a real Regtest
   transaction, but the prices, the USDC/SOL side and the destination transaction are pretend. The host's
   "independent price" is a fixed table (1 ZEC = 40 USDC = 0.25 SOL).
-- **Unaudited FROST ciphersuite.** The FROST RedPallas ciphersuite is defined in this repository
-  (`crates/shielded/src/frost_pallas.rs`, after the draft ZIP 312) because no published crate ships one for
-  `frost-core` 3; it is not audited.
+- **Unaudited threshold signing.** The FROST RedPallas ciphersuite is the Zcash Foundation's (`reddsa` 0.5.2
+  `frost::redpallas`, on `frost-core` and `frost-rerandomized` 3.0.0; the repository defines none), after the
+  draft ZIP 312. Re-randomized FROST and our use of it are not audited; what the tests check is listed under
+  [Risks of Custody Z](../architecture.md#risks-of-custody-z).
 - **Stub decisions.** The relevance scores come from a fixed-score stub so that runs repeat; a model plugs in behind
   the same interface. The policy decides from the score, never from the report's text.
 - **One host.** The host can refuse to sign (and the owner can always recover alone), but it is a single server of

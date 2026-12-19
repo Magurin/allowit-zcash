@@ -332,12 +332,26 @@ Custody Z wallet is refused (`operation_not_supported`).
 
 ### Risks of Custody Z
 
-- **Unaudited FROST ciphersuite.** FROST(Pallas, BLAKE2b-512) is our own code on `frost-core` 3.0.0; its hash
-  personalizations follow the old reddsa naming, and ZIP 312 is a draft. The chain sees an ordinary RedPallas
-  signature, so a mismatch with a future standard changes only the signers' side.
+- **The FROST ciphersuite is the Zcash Foundation's, and unaudited.** Custody Z uses `reddsa` 0.5.2's
+  `frost::redpallas::PallasBlake2b512` (FROST(Pallas, BLAKE2b-512), the ZF's ciphersuite after the draft ZIP 312)
+  on `frost-core` and `frost-rerandomized` 3.0.0, all pinned with `=`; the repository defines no ciphersuite.
+  `reddsa` 0.5.2 is built on `pasta_curves` 0.5 while `orchard` 0.17.0 uses 0.6.4: scalars and points cross between
+  the two only as canonical 32-byte encodings (`frost_pallas::frost_scalar`, the serialized group key and `rk`).
+  What the tests check: the ciphersuite's generator is `GroupHash("z.cash:Orchard", "G")`; `[s] G` and scalar
+  encodings agree across the two curve crates; `orchard`'s own `VerificationKey::randomize(alpha)` of `ak` equals
+  the FROST randomized group key; a 2-of-2 signature with `alpha` verifies under `rk` with `orchard`'s verifier and
+  with `reddsa` 0.5.2's `orchard::SpendAuth` verifier, and not under another sighash or under `ak`; a split has group
+  key `ak` (ỹ = 0) and `2·VS1 − VS2 = ak`; key packages written by the repository's earlier ciphersuite (same id,
+  same hashes, same encodings) load, re-encode to the same bytes and sign (no share migration). What remains
+  unaudited: we know of no audit covering `reddsa` 0.5.2's RedPallas ciphersuite with re-randomized FROST in this
+  version, ZIP 312 is a draft, and our use of them (key derivation, the dealer split, the signing session, the
+  share sealing) is our own code. The chain sees an ordinary RedPallas signature, so a mismatch with a
+  future standard changes only the signers' side.
 - **Deprecated randomized signing.** Orchard fixes each spend's randomizer `alpha` in the PCZT, so the signers use
-  `frost_rerandomized::sign` with an external randomizer, deprecated in 3.0.0 (pinned with `=`; signers check
-  `ak + [alpha] G = rk`).
+  `frost_rerandomized::sign` (the ZF's function: it randomizes the key package and calls `frost_core::round2::sign`)
+  with an external randomizer, deprecated in 3.0.0 in favour of a randomizer hashed from the round-1 commitments.
+  `alpha` is fixed and proved in the PCZT before any commitment exists, and the signers check
+  `ak + [alpha] G = rk`.
 - **Orchard stands in for Ironwood.** This Regtest node has NU5 and NU6 only. On mainnet and on the testnet after
   NU6.3 Orchard is exit-only and new shielded value goes to Ironwood; the custody (keys, split, FROST, owner
   signature, signer checks) carries over, the builder, the tree and the transaction version change. Until then the

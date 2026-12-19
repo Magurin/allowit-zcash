@@ -8,7 +8,8 @@
 //!
 //! Modules:
 //!
-//! - [`frost_pallas`]: the FROST(Pallas, BLAKE2b-512) ciphersuite with Orchard's generator.
+//! - [`frost_pallas`]: the Zcash Foundation's FROST(Pallas, BLAKE2b-512) ciphersuite (`reddsa` 0.5.2)
+//!   and the scalar and point conversions between its curve crate and `orchard`'s.
 //! - [`keys`]: the owner's key, its split, viewing keys and addresses.
 //! - [`scan`]: note scanning and Merkle witnesses from the node.
 //! - [`build`]: funding and spend PCZTs through the `pczt` roles.
