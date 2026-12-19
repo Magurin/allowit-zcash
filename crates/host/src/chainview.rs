@@ -344,7 +344,7 @@ mod tests {
     }
 
     /// A Custody Z payment to an Orchard address, in the shape Zebra 8.0.1 answered on Regtest
-    /// for txid 046ab2cf… (docs/scenarios/2026-12-18-regtest-custody-z.md): no transparent input
+    /// for txid 046ab2cf… (docs/scenarios/2026-12-20-regtest-custody-z.md): no transparent input
     /// or output, two Orchard actions, 10 000 zat leaving the pool. Only the fee and the number
     /// of actions are public.
     #[test]

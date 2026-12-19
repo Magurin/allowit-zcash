@@ -6,8 +6,8 @@ model runs on Zcash Regtest with test keys only; nothing here is audited.
 
 Records cited:
 
-- **T-n**: scenario n of the [Custody T record of 2026-12-17](scenarios/2026-12-17-regtest.md).
-- **Z-n**: scenario n of the [Custody Z record of 2026-12-18](scenarios/2026-12-18-regtest-custody-z.md).
+- **T-n**: scenario n of the [Custody T record of 2026-12-17](scenarios/2026-12-20-regtest.md).
+- **Z-n**: scenario n of the [Custody Z record of 2026-12-18](scenarios/2026-12-20-regtest-custody-z.md).
 - **S2**: the [Custody Z spike](spikes/S2-custody-z.md); **S0/S1**: the [node and wallet spike](spikes/S0-S1.md).
 - **Demo**: the [demo run of 2026-12-18](demo/run-2026-12-18.md).
 

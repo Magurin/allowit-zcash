@@ -214,7 +214,7 @@ the end of the next quote. No call ever goes to the real 1Click.
 
 A Custody Z wallet keeps its funds in the Orchard pool. Its id is the Orchard-only unified address
 (`uregtest1…`) of its full viewing key. Plan: [Z11](plan/Z11.md); spike: [S2](spikes/S2-custody-z.md); record:
-[2026-12-18](scenarios/2026-12-18-regtest-custody-z.md).
+[2026-12-18](scenarios/2026-12-20-regtest-custody-z.md).
 
 ### Keys
 

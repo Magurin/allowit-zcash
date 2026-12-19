@@ -50,10 +50,10 @@ held for the owner. The owner's own key can always take the funds back without t
 - Eleven Custody T scenarios pass: a paid report over HTTP 402, a transfer, denied requests, a held request answered
   by the owner, pause and resume, a parameter update that keeps the usage, a lost payment with a proven lapse and a
   replacement, a stop while a payment is in flight then close, single-key spends refused by the node, a host restart
-  between retaining and sending, and swaps against the mock venue ([record of 2026-12-17](docs/scenarios/2026-12-17-regtest.md)).
+  between retaining and sending, and swaps against the mock venue ([record of 2026-12-17](docs/scenarios/2026-12-20-regtest.md)).
 - Custody Z: scenarios 1, 2, 3 and 8 pass on shielded wallets, and Z9 pays a report to the seller's shielded address
   with the binding in the encrypted memo; the chain shows no transparent input or output
-  ([record of 2026-12-18](docs/scenarios/2026-12-18-regtest-custody-z.md)).
+  ([record of 2026-12-18](docs/scenarios/2026-12-20-regtest-custody-z.md)).
 - A seven-act narrated demo (`localnet/demo.ps1`) ends with "All checks passed"
   ([run of 2026-12-18](docs/demo/run-2026-12-18.md)), and an owner console in the browser (`azc console`).
 
@@ -261,8 +261,8 @@ cargo run -q -p allowit-zcash-cli --bin azc-scenarios -- --network testnet   # 1
 | Command | Needs | Expected result |
 | --- | --- | --- |
 | `cargo test --workspace -j 2` | Rust only | All tests pass. Tests that need a node print `skipped: ALLOWIT_ZCASH_RPC is not set` |
-| `cargo run -q -p allowit-zcash-cli --bin azc-scenarios` | The node and `services.ps1 start -Faults` | Every scenario ends with **PASS** and the output ends with "All scenarios passed." Compare with [the Custody T record](docs/scenarios/2026-12-17-regtest.md); txids and heights differ on every run |
-| `cargo run -q -p allowit-zcash-cli --bin azc-scenarios -- --custody z` | The same | The same, for scenarios 1, 2, 3, 8 and 9; compare with [the Custody Z record](docs/scenarios/2026-12-18-regtest-custody-z.md) |
+| `cargo run -q -p allowit-zcash-cli --bin azc-scenarios` | The node and `services.ps1 start -Faults` | Every scenario ends with **PASS** and the output ends with "All scenarios passed." Compare with [the Custody T record](docs/scenarios/2026-12-20-regtest.md); txids and heights differ on every run |
+| `cargo run -q -p allowit-zcash-cli --bin azc-scenarios -- --custody z` | The same | The same, for scenarios 1, 2, 3, 8 and 9; compare with [the Custody Z record](docs/scenarios/2026-12-20-regtest-custody-z.md) |
 | `./localnet/demo.ps1` | Docker | Exit code 0 and "All checks passed." at the end of the summary |
 
 **Reproduce the core demo.** Run `./localnet/demo.ps1` (or `-Step` to go act by act) and compare with
