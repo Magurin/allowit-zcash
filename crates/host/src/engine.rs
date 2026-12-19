@@ -28,6 +28,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::{
+    chainview,
     evidence::{DecisionModel, Marketplace, RunHost},
     messages::{
         AGENT_PROOF_HEADER, AGENT_PROOF_SECONDS, Activate, AgentRead, AgentSignatures,
@@ -776,6 +777,56 @@ impl Engine {
             return self.op_view(request_id);
         }
         Ok(json!({ "request_id": op.request_id, "status": op.status, "txid": op.txid }))
+    }
+
+    /// `GET /requests/{id}/chain-view`: what the chain shows of the operation's transaction, read
+    /// from the node (`getrawtransaction` verbose) and never from the host's records: the
+    /// transparent inputs and outputs, the Orchard actions, the fee and whether the binding data
+    /// output is there, each line marked public or hidden ([`chainview::view`]). Only for a
+    /// session of the wallet's owner: no session is 401, another owner's session 403; the agent's
+    /// proof does not open it.
+    pub fn chain_view(&self, request_id: &str, token: Option<&str>) -> HostResult<Value> {
+        let owner = self.session_owner(token)?;
+        let op = self
+            .store
+            .data
+            .operations
+            .get(request_id)
+            .ok_or_else(|| HostError::new(404, "unknown_request", request_id.to_string()))?;
+        let w = self.wallet(&op.wallet)?;
+        if w.profile.owner() != owner {
+            return Err(HostError::new(
+                403,
+                "not_your_wallet",
+                "the chain view of a request is for its wallet's owner",
+            ));
+        }
+        let to = op
+            .swap
+            .as_ref()
+            .map_or(op.request.payload.to.clone(), |s| s.deposit_address.clone());
+        let custody = match w.profile.custody() {
+            Custody::T => "t",
+            Custody::Z => "z",
+        };
+        let tx = match op.txid.as_deref() {
+            Some(txid) => self.chain.tx_verbose(txid)?,
+            None => None,
+        };
+        let chain = self.chain.clone();
+        let mut prev = |txid: &str| chain.tx_verbose(txid).ok().flatten();
+        Ok(chainview::view(
+            self.cfg.network,
+            &chainview::Expect {
+                request_id,
+                txid: op.txid.as_deref(),
+                custody,
+                wallet: &op.wallet,
+                to: &to,
+            },
+            tx.as_ref(),
+            &mut prev,
+        ))
     }
 
     /// The balance, the number of coins and a chain error, as the node shows them.

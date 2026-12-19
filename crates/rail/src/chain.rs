@@ -66,6 +66,14 @@ pub trait Chain: Send + Sync {
             "this ledger does not report its tip time".into(),
         ))
     }
+    /// The transaction with this id as the node describes it (`getrawtransaction` verbose 1:
+    /// `vin`, `vout`, `orchard`, `height`, `confirmations`, ...), if the node knows it. Read only
+    /// to show what the chain makes public.
+    fn tx_verbose(&self, _txid: &str) -> Result<Option<Value>> {
+        Err(Error::Rpc(
+            "this ledger does not describe transactions".into(),
+        ))
+    }
 }
 
 /// JSON-RPC client of a Zebra node.
@@ -222,6 +230,15 @@ impl Chain for ZebraRpc {
         }
     }
 
+    fn tx_verbose(&self, txid: &str) -> Result<Option<Value>> {
+        match self.call("getrawtransaction", json!([txid, 1])) {
+            Ok(Value::Null) => Ok(None),
+            Ok(v) => Ok(Some(v)),
+            Err(e) if not_found(&e) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     fn is_unspent(&self, outpoint: &OutPoint) -> Result<bool> {
         let v = self.call(
             "gettxout",
@@ -288,6 +305,8 @@ struct MemoryInner {
     mempool: Vec<Transaction>,
     mined: HashMap<String, (Transaction, u32)>,
     spent_in_mempool: BTreeMap<OutPoint, String>,
+    /// The coins that mined transactions spent, for `tx_verbose`.
+    spent: BTreeMap<OutPoint, Coin>,
     /// When set, `send_raw` accepts but drops transactions (a node that loses them).
     pub drop_sends: bool,
     /// The branch `next_branch_id` reports; NU6 when unset.
@@ -449,6 +468,73 @@ impl Chain for MemoryChain {
         Ok(i.mempool.iter().find(|t| t.txid_display() == txid).cloned())
     }
 
+    /// A transparent transaction in the shape of Zebra's verbose answer: `vin` with the spent
+    /// coin's `valueSat` and `address`, `vout` with `valueZat` and `scriptPubKey`, an empty
+    /// `orchard` bundle; `height` and `confirmations` once mined.
+    fn tx_verbose(&self, txid: &str) -> Result<Option<Value>> {
+        let i = self.inner.lock().unwrap();
+        let (tx, height) = match i.mined.get(txid) {
+            Some((t, h)) => (t.clone(), Some(*h)),
+            None => match i.mempool.iter().find(|t| t.txid_display() == txid) {
+                Some(t) => (t.clone(), None),
+                None => return Ok(None),
+            },
+        };
+        let net = &crate::network::REGTEST;
+        let address = |spk: &[u8]| TAddress::from_script_pubkey(spk).map(|a| a.encode(net));
+        let vin: Vec<Value> = tx
+            .inputs
+            .iter()
+            .map(|inp| {
+                let coin = i
+                    .spent
+                    .get(&inp.prevout)
+                    .or_else(|| i.utxos.get(&inp.prevout).map(|(c, _)| c));
+                json!({
+                    "txid": inp.prevout.txid_display(),
+                    "vout": inp.prevout.index,
+                    "valueSat": coin.map(|c| c.value),
+                    "address": coin.and_then(|c| address(&c.script_pubkey)),
+                })
+            })
+            .collect();
+        let vout: Vec<Value> = tx
+            .outputs
+            .iter()
+            .enumerate()
+            .map(|(n, o)| {
+                let kind = match (o.script_pubkey.first(), address(&o.script_pubkey)) {
+                    (Some(0x6a), _) => "nulldata",
+                    (_, Some(a)) if a.starts_with("t2") => "scripthash",
+                    (_, Some(_)) => "pubkeyhash",
+                    _ => "nonstandard",
+                };
+                json!({
+                    "n": n,
+                    "valueZat": o.value,
+                    "scriptPubKey": {
+                        "hex": hex::encode(&o.script_pubkey),
+                        "type": kind,
+                        "addresses": address(&o.script_pubkey).into_iter().collect::<Vec<_>>(),
+                    },
+                })
+            })
+            .collect();
+        let mut v = json!({
+            "txid": txid,
+            "hex": tx.to_hex(),
+            "vin": vin,
+            "vout": vout,
+            "valueBalanceZat": 0,
+            "orchard": { "actions": [], "valueBalanceZat": 0 },
+        });
+        if let Some(h) = height {
+            v["height"] = json!(h);
+            v["confirmations"] = json!(i.height - h + 1);
+        }
+        Ok(Some(v))
+    }
+
     fn is_unspent(&self, outpoint: &OutPoint) -> Result<bool> {
         let i = self.inner.lock().unwrap();
         Ok(i.utxos.contains_key(outpoint) && !i.spent_in_mempool.contains_key(outpoint))
@@ -468,7 +554,9 @@ impl Chain for MemoryChain {
             for t in block {
                 let txid_bytes = t.txid();
                 for inp in &t.inputs {
-                    i.utxos.remove(&inp.prevout);
+                    if let Some((coin, _)) = i.utxos.remove(&inp.prevout) {
+                        i.spent.insert(inp.prevout, coin);
+                    }
                     i.spent_in_mempool.remove(&inp.prevout);
                 }
                 for (n, o) in t.outputs.iter().enumerate() {

@@ -58,7 +58,7 @@ async fn run<T: Send + 'static>(
 /// The host's own page: a pointer to the API. The owner console runs on the owner's machine
 /// (`azc console`), because only it holds the owner's key.
 const INDEX: &str = "<!DOCTYPE html><meta charset=utf-8><title>Allowit Zcash host</title>\
-<p>Allowit Zcash policy server (model). API: <a href=/info>/info</a>; the owner's reads (/wallets, /held) need a sign-in. The owner console runs locally with <code>azc console</code>.</p>";
+<p>Allowit Zcash policy server (model). API: <a href=/info>/info</a>; the owner's reads (/wallets, /held, /requests/{id}/chain-view) need a sign-in. The owner console runs locally with <code>azc console</code>.</p>";
 
 pub fn router(engine: Shared) -> Router {
     Router::new()
@@ -70,6 +70,7 @@ pub fn router(engine: Shared) -> Router {
         .route("/wallets/{address}/config", post(update))
         .route("/requests", post(pay))
         .route("/requests/{id}", get(request))
+        .route("/requests/{id}/chain-view", get(chain_view))
         .route("/requests/{id}/sign", post(sign))
         .route("/requests/{id}/frost", post(frost))
         .route("/held", get(held))
@@ -217,6 +218,19 @@ async fn request(
             e.op_read(&id, token.as_deref(), proof.as_deref())
         })
         .await?,
+    ))
+}
+
+/// What the chain shows of a request's transaction, read from the node. Only with a session of
+/// the wallet's owner.
+async fn chain_view(
+    State(e): State<Shared>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> HostResult<Json<Value>> {
+    let token = bearer(&headers);
+    Ok(Json(
+        run(e, move |e| e.chain_view(&id, token.as_deref())).await?,
     ))
 }
 

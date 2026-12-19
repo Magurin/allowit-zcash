@@ -9,6 +9,7 @@
 //! Orchard wallet whose spend authorizing key is split 2-of-2 between agent and server (Custody Z).
 
 pub mod api;
+pub mod chainview;
 pub mod engine;
 pub mod evidence;
 pub mod messages;

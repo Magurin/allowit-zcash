@@ -19,12 +19,13 @@ use std::{
 
 use allowit_zcash::{
     address::TAddress,
-    chain::MemoryChain,
+    chain::{Chain, MemoryChain, TxStatus, Utxo},
     keys::KeyPair,
     network::{Network, REGTEST},
     owner::Take,
     payment::PaymentIntent,
-    proof::{APPROVAL_DOMAIN, READ_DOMAIN, REQUEST_DOMAIN, Signed},
+    proof::{APPROVAL_DOMAIN, READ_DOMAIN, REQUEST_DOMAIN, SIGN_IN_DOMAIN, Signed},
+    tx::{OutPoint, Transaction},
     wallet::WalletProfile,
 };
 use allowit_zcash_host::{
@@ -46,6 +47,7 @@ use allowit_zcash_shielded::{
     on_big_stack, owner,
     payment::{ZPrepared, check_prepared},
     profile::{Profile, ZProfile, encode_orchard_ua, share_path},
+    scan::parse_tx,
     seal::{self, SealedShare},
     session::{AgentShares, ZSession, agent_sign},
     source::{BlockInfo, BlockSource},
@@ -115,6 +117,81 @@ impl BlockSource for Flaky {
     }
 }
 
+/// The host's transparent ledger, which a shielded wallet never reads, with the node's verbose
+/// description of the in-memory chain's transactions (`getrawtransaction` verbose), as Zebra
+/// answers it: `vin`, `vout` with `valueZat` and `scriptPubKey.hex`, `orchard.actions` and
+/// `orchard.valueBalanceZat`, `height` and `confirmations` once mined.
+struct Node {
+    ledger: MemoryChain,
+    chain: Arc<MemoryBlocks>,
+}
+
+impl Chain for Node {
+    fn tip_height(&self) -> allowit_zcash::Result<u32> {
+        self.ledger.tip_height()
+    }
+    fn utxos(&self, address: &str) -> allowit_zcash::Result<Vec<Utxo>> {
+        self.ledger.utxos(address)
+    }
+    fn send_raw(&self, tx_hex: &str) -> allowit_zcash::Result<String> {
+        self.ledger.send_raw(tx_hex)
+    }
+    fn tx_status(&self, txid: &str) -> allowit_zcash::Result<TxStatus> {
+        self.ledger.tx_status(txid)
+    }
+    fn get_tx(&self, txid: &str) -> allowit_zcash::Result<Option<Transaction>> {
+        self.ledger.get_tx(txid)
+    }
+    fn is_unspent(&self, outpoint: &OutPoint) -> allowit_zcash::Result<bool> {
+        self.ledger.is_unspent(outpoint)
+    }
+    fn is_unspent_on_chain(&self, outpoint: &OutPoint) -> allowit_zcash::Result<bool> {
+        self.ledger.is_unspent_on_chain(outpoint)
+    }
+    fn generate(&self, n: u32) -> allowit_zcash::Result<u32> {
+        self.ledger.generate(n)
+    }
+    fn tx_verbose(&self, txid: &str) -> allowit_zcash::Result<Option<Value>> {
+        let Some(bytes) = self.chain.raw_tx(txid).unwrap() else {
+            return Ok(None);
+        };
+        let tx = parse_tx(&bytes).unwrap();
+        let (vin, vout) = tx.transparent_bundle().map_or((vec![], vec![]), |b| {
+            let vin = b
+                .vin()
+                .iter()
+                .map(|i| json!({ "txid": hex::encode(i.prevout().hash().iter().rev().copied().collect::<Vec<u8>>()), "vout": i.prevout().n() }))
+                .collect();
+            let vout = b
+                .vout()
+                .iter()
+                .enumerate()
+                .map(|(n, o)| {
+                    json!({ "n": n, "valueZat": u64::from(o.value()),
+                        "scriptPubKey": { "hex": hex::encode(&o.script_pubkey().0.0) } })
+                })
+                .collect();
+            (vin, vout)
+        });
+        let (actions, balance) = tx.orchard_bundle().map_or((0, 0), |b| {
+            (b.actions().len(), i64::from(*b.value_balance()))
+        });
+        let mut v = json!({
+            "txid": txid, "vin": vin, "vout": vout, "valueBalanceZat": 0,
+            "orchard": { "actions": vec![json!({}); actions], "valueBalanceZat": balance },
+        });
+        if let TxStatus::Mined {
+            height,
+            confirmations,
+        } = self.chain.tx_status(txid)
+        {
+            v["height"] = json!(height);
+            v["confirmations"] = json!(confirmations);
+        }
+        Ok(Some(v))
+    }
+}
+
 /// A shielded wallet as its owner created it, the chain, and the host's data directory.
 struct World {
     dir: PathBuf,
@@ -170,8 +247,12 @@ fn host(w: &World, z: bool, proving: bool) -> Engine {
     let mut engine = Engine::new(
         EngineConfig::regtest(),
         KeyPair::from_secret_hex(&w.server.secret_hex()).unwrap(),
-        // The transparent ledger of the host: a shielded wallet never reads it.
-        Arc::new(MemoryChain::new(1)),
+        // The transparent ledger of the host: a shielded wallet never reads it. The chain view
+        // reads the node's description of a transaction.
+        Arc::new(Node {
+            ledger: MemoryChain::new(1),
+            chain: w.chain.clone(),
+        }),
         Store::open(&w.dir).unwrap(),
         Box::new(FixedMarketplace(vec![])),
         Box::new(StubModel(StubScores::scenario())),
@@ -841,9 +922,55 @@ fn a_shielded_wallet_pays_restarts_and_is_swept() {
         // In the mempool it is submitted; mined, it settles and counts.
         e.reconcile_all().unwrap();
         assert_eq!(status(&e, "r1"), OpStatus::Submitted);
+        let c = e.challenge(w.owner.public());
+        let token = e
+            .sign_in(Signed::sign(SIGN_IN_DOMAIN, c, &w.owner).unwrap())
+            .unwrap()
+            .token;
+        let view = e.chain_view("r1", Some(&token)).unwrap();
+        assert_eq!(view["state"], "mempool", "{view}");
         let height = w.chain.mine(1);
         e.reconcile_all().unwrap();
         assert_eq!(status(&e, "r1"), OpStatus::Settled);
+        // What the chain shows of a shielded wallet's payment to a transparent address, read
+        // from the node: no transparent input, so the paying wallet and its change stay hidden;
+        // the vendor, the amount and the binding are public in the transparent outputs; the fee
+        // is the value leaving the Orchard pool less those outputs.
+        let view = e.chain_view("r1", Some(&token)).unwrap();
+        assert_eq!(view["state"], "mined", "{view}");
+        assert_eq!(view["custody"], "z");
+        assert_eq!(view["height"], height);
+        assert_eq!(view["transparent_inputs"], 0);
+        assert_eq!(view["transparent_outputs"], 2, "the vendor and the binding");
+        assert_eq!(view["orchard_actions"], 2, "{view}");
+        assert_eq!(view["orchard_value_balance_zat"], 125_000);
+        assert_eq!(view["fee_zat"], 25_000);
+        assert_eq!(view["binding"], true);
+        let public: Vec<(&str, bool)> = view["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| (r["key"].as_str().unwrap(), r["public"].as_bool().unwrap()))
+            .collect();
+        assert_eq!(
+            public,
+            [
+                ("payer", false),
+                ("recipient", true),
+                ("amount", true),
+                ("change", false),
+                ("fee", true),
+                ("binding", true),
+                ("shielded", true)
+            ]
+        );
+        assert_eq!(view["rows"][1]["value"], json!(w.vendor));
+        assert_eq!(view["rows"][2]["value"], "0.001 ZEC");
+        // The agent's proof is no owner session.
+        assert_eq!(
+            e.chain_view("r1", None).unwrap_err().code,
+            "sign_in_required"
+        );
         let op = &e.store.data.operations["r1"];
         let receipt = op.receipt.as_ref().unwrap();
         assert_eq!(

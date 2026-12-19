@@ -182,8 +182,9 @@ impl Guard {
 }
 
 /// Whether the console passes a read through to the host. `pq` is the host path with its query:
-/// `/info`, `/health`, `/held` (optionally `?wallet=`), `/wallets`, `/wallets/{address}` and
-/// `/requests/{id}`. Nothing else, so that no write endpoint of the host is reachable.
+/// `/info`, `/health`, `/held` (optionally `?wallet=`), `/wallets`, `/wallets/{address}`,
+/// `/requests/{id}` and `/requests/{id}/chain-view`. Nothing else, so that no write endpoint of
+/// the host is reachable.
 fn proxy_allowed(pq: &str) -> bool {
     let (path, query) = match pq.split_once('?') {
         Some((p, q)) => (p, Some(q)),
@@ -195,7 +196,7 @@ fn proxy_allowed(pq: &str) -> bool {
     let segs: Vec<&str> = rest.split('/').collect();
     let path_ok = match segs.as_slice() {
         ["info"] | ["health"] | ["held"] | ["wallets"] => true,
-        ["wallets", id] | ["requests", id] => segment_ok(id),
+        ["wallets", id] | ["requests", id] | ["requests", id, "chain-view"] => segment_ok(id),
         _ => false,
     };
     let query_ok = match query {
@@ -264,7 +265,8 @@ struct App {
     session: Mutex<Option<HostClient>>,
 }
 
-/// An owner-only read of the host (`/held`, `/wallets`, `/wallets/{address}`, `/requests/{id}`):
+/// An owner-only read of the host (`/held`, `/wallets`, `/wallets/{address}`, `/requests/{id}`,
+/// `/requests/{id}/chain-view`):
 /// signs the owner in once, against the server key pinned in the local key store
 /// (`owner_session`), and again when the host has ended the session (it keeps sessions in
 /// memory, so a restart ends them).
@@ -420,7 +422,7 @@ async fn proxy(State(app): State<Shared>, uri: Uri) -> Result<Json<Value>, Conso
         return Err(ConsoleError::new(
             403,
             "not_proxied",
-            "the console reads /info, /health, /held, /wallets, /wallets/{address} and /requests/{id} only",
+            "the console reads /info, /health, /held, /wallets, /wallets/{address}, /requests/{id} and /requests/{id}/chain-view only",
         ));
     }
     if owner_only(&path) {
@@ -665,6 +667,7 @@ mod tests {
             "/requests/e8c8b411cad2ca51fc8badaec8e0732a",
             "/requests/forge-1a2b",
             "/requests/a%3Ab%20c",
+            "/requests/e8c8b411cad2ca51fc8badaec8e0732a/chain-view",
         ] {
             assert!(proxy_allowed(ok), "{ok} should pass");
         }
@@ -683,6 +686,11 @@ mod tests {
             "/requests",
             "/requests/",
             "/requests/abc/sign",
+            "/requests/abc/chain-view/x",
+            "/requests/abc/chain-view?x=1",
+            "/requests//chain-view",
+            "/requests/../chain-view",
+            "/wallets/abc/chain-view",
             "/requests/..",
             "/requests/.",
             "/wallets/../faults",

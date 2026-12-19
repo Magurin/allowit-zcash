@@ -1128,3 +1128,166 @@ fn a_request_read_without_the_agents_proof_shows_the_status_only() {
         "bad_agent_proof"
     );
 }
+
+/// `GET /requests/{id}/chain-view` of a transparent payment: read from the node, for the wallet's
+/// owner only. Unknown to the node before the signatures, in the mempool after them, then mined:
+/// the paying P2SH wallet, the seller, the amount, the change, the fee and the binding
+/// `OP_RETURN "AZC1" ‖ SHA-256(request id)` are all public.
+#[test]
+fn the_owner_reads_what_the_chain_shows_of_a_transparent_payment() {
+    use axum::{
+        body::Body,
+        http::{Request, StatusCode, header},
+    };
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    let mut w = world();
+    activate(&mut w);
+    let seller = w.seller.clone();
+    let wallet = w.profile.address.clone();
+    let resp = w
+        .engine
+        .pay(request(&w, "c1", "vault-risk-q4", &seller, 100_000))
+        .unwrap();
+    let c = w.engine.challenge(w.owner.public());
+    let token = w
+        .engine
+        .sign_in(Signed::sign(SIGN_IN_DOMAIN, c, &w.owner).unwrap())
+        .unwrap()
+        .token;
+
+    let v = w.engine.chain_view("c1", Some(&token)).unwrap();
+    assert_eq!(
+        (v["state"].as_str(), v["mined"].as_bool()),
+        (Some("not_found"), Some(false))
+    );
+    agent_sign(&mut w, resp);
+    let v = w.engine.chain_view("c1", Some(&token)).unwrap();
+    assert_eq!(
+        (v["state"].as_str(), v["mined"].as_bool()),
+        (Some("mempool"), Some(false))
+    );
+    w.chain.generate(1).unwrap();
+    w.engine.reconcile_all().unwrap();
+    assert_eq!(status(&w, "c1"), OpStatus::Settled);
+
+    let v = w.engine.chain_view("c1", Some(&token)).unwrap();
+    let fee = w.engine.store.data.operations["c1"].fee().unwrap();
+    assert_eq!(v["state"], "mined", "{v}");
+    assert_eq!(v["custody"], "t");
+    assert_eq!(v["height"], 201);
+    assert_eq!(v["transparent_inputs"], 1);
+    assert_eq!(v["transparent_outputs"], 3, "seller, change and binding");
+    assert_eq!(v["orchard_actions"], 0);
+    assert_eq!(v["fee_zat"], fee);
+    assert_eq!(v["binding"], true);
+    assert_eq!(v["inputs"][0]["address"], json!(wallet));
+    let roles: Vec<&str> = v["outputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["role"].as_str().unwrap())
+        .collect();
+    assert_eq!(roles, ["recipient", "change", "binding"]);
+    let rows: std::collections::BTreeMap<&str, &serde_json::Value> = v["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| (r["key"].as_str().unwrap(), r))
+        .collect();
+    for key in ["payer", "recipient", "amount", "change", "fee", "binding"] {
+        assert_eq!(rows[key]["public"], true, "{key}: {v}");
+    }
+    assert!(!rows.contains_key("shielded"));
+    assert_eq!(rows["payer"]["value"], json!(wallet));
+    assert_eq!(rows["recipient"]["value"], json!(seller));
+    assert_eq!(rows["amount"]["value"], "0.001 ZEC");
+    let binding = hex::encode(payment::request_data_script("c1"));
+    assert!(
+        rows["binding"]["value"]
+            .as_str()
+            .unwrap()
+            .ends_with(&binding)
+    );
+
+    // Only the owner's session opens it.
+    assert_eq!(
+        w.engine.chain_view("c1", None).unwrap_err().code,
+        "sign_in_required"
+    );
+    assert_eq!(
+        w.engine.chain_view("c1", Some("nope")).unwrap_err().code,
+        "unknown_session"
+    );
+    let stranger = KeyPair::generate();
+    let c = w.engine.challenge(stranger.public());
+    let other = w
+        .engine
+        .sign_in(Signed::sign(SIGN_IN_DOMAIN, c, &stranger).unwrap())
+        .unwrap()
+        .token;
+    let e = w.engine.chain_view("c1", Some(&other)).unwrap_err();
+    assert_eq!((e.status, e.code.as_str()), (403, "not_your_wallet"));
+    assert_eq!(
+        w.engine
+            .chain_view("nothing", Some(&token))
+            .unwrap_err()
+            .status,
+        404
+    );
+
+    // Over HTTP: no session is 401, the agent's proof is no session, the owner's bearer reads.
+    let proof = read_proof(&w.agent, "c1", NOW);
+    let router = allowit_zcash_host::api::router(Arc::new(std::sync::Mutex::new(w.engine)));
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let call = |request: Request<Body>| {
+        let router = router.clone();
+        runtime.block_on(async move {
+            let response = router.oneshot(request).await.unwrap();
+            let status = response.status();
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            (
+                status,
+                serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            )
+        })
+    };
+    let get = || Request::get("/requests/c1/chain-view");
+    let (status, body) = call(get().body(Body::empty()).unwrap());
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (StatusCode::UNAUTHORIZED, Some("sign_in_required"))
+    );
+    let (status, body) = call(
+        get()
+            .header(allowit_zcash_host::messages::AGENT_PROOF_HEADER, proof)
+            .body(Body::empty())
+            .unwrap(),
+    );
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (StatusCode::UNAUTHORIZED, Some("sign_in_required"))
+    );
+    let (status, body) = call(
+        get()
+            .header(header::AUTHORIZATION, format!("Bearer {other}"))
+            .body(Body::empty())
+            .unwrap(),
+    );
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (StatusCode::FORBIDDEN, Some("not_your_wallet"))
+    );
+    let (status, body) = call(
+        get()
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap(),
+    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        (body["state"].as_str(), body["binding"].as_bool()),
+        (Some("mined"), Some(true))
+    );
+}

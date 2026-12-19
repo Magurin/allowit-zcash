@@ -297,6 +297,25 @@
   .outcome-denied { color: var(--red-text); }
   .trace-steps pre { margin-top: 6px; font-size: 12px; }
 
+  /* What the chain shows: read from the node, one line per fact, the word "hidden" or "public" beside it. */
+  .chain { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--rule); }
+  .chain-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
+  .chain-head h4 { font-size: 15px; font-weight: 600; margin: 0; }
+  .chain-src { font-size: 12px; color: var(--muted); }
+  .chain-rows { display: grid; grid-template-columns: minmax(104px, 150px) auto minmax(0, 1fr); column-gap: 14px; margin-top: 8px; }
+  .chain-rows > div { display: contents; }
+  .chain-rows dt, .chain-rows dd { padding: 6px 0; border-top: 1px solid var(--g-line); }
+  .chain-rows > div:first-child > * { border-top: 0; }
+  .chain-rows dt { color: var(--muted); font-size: 14px; }
+  .chain-rows .chain-val { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+  .chain-rows .chain-note { display: block; font-family: var(--sans); font-size: 12px; color: var(--muted); }
+  .vis { display: inline-flex; align-items: center; gap: 5px; min-height: 22px; padding: 1px 9px; border: 1px solid var(--rule); border-radius: 999px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+  .vis-hidden { color: var(--ready-status); border-color: color-mix(in srgb, var(--ready-status) 45%, transparent); }
+  .vis-public { color: var(--muted); }
+  .chain-counts { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 10px; }
+  .chain-wait { margin-top: 8px; font-size: 14px; color: var(--muted); }
+  .chain-line { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-family: var(--sans); }
+
   /* Forms */
   .param-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 18px; margin-top: 16px; }
   .param-grid .wide { grid-column: 1 / -1; }
@@ -641,6 +660,7 @@ const S = {
   sel: null, wallet: null, walletError: null,
   limits: null, limitsFor: null,       // the host's limits view of the latest operation
   traceId: null, trace: null, traceError: null,
+  chain: {},                           // request id -> { txid, view, error }: what the node shows of its transaction
   form: null,                          // { addr, version, fields: { key: { kind, input, note } } }
 };
 
@@ -694,6 +714,20 @@ async function refreshWallet() {
     } catch (e) { S.limits = null; }
   } else if (!latest) { S.limits = null; S.limitsFor = null; }
   if (S.traceId) await loadTrace(S.traceId, true);
+  await Promise.allSettled(ops.filter((o) => o.txid).slice(0, 25).map((o) => loadChain(o.request_id, o.txid, o.status)));
+}
+
+// What the chain shows of a request's transaction, read by the host from the node. A mined view does not
+// change, nor does the absence of a lapsed one; anything else is read again at the next refresh.
+async function loadChain(id, txid, status) {
+  const have = S.chain[id];
+  if (have && have.txid === txid && have.view && (have.view.mined || status === "lapsed")) return;
+  try {
+    const v = await apiGet("/requests/" + enc(id) + "/chain-view");
+    S.chain[id] = { txid, view: v, error: null };
+  } catch (e) {
+    S.chain[id] = { txid, view: have && have.txid === txid ? have.view : null, error: e.message };
+  }
 }
 
 async function loadTrace(id, quiet) {
@@ -1288,6 +1322,8 @@ function renderOps(w) {
         el("dt", { text: "Txid" }), el("dd", { title: o.txid || "", text: o.txid ? compact(o.txid, 8, 6) : "—" }),
         el("dt", { text: "Fee" }), el("dd", { text: o.fee_zat == null ? "—" : zec(o.fee_zat) + " ZEC" }),
         el("dt", { text: "Request" }), el("dd", { title: o.request_id, text: short(o.request_id, 8) + " · attempt " + o.attempt + " · sends " + o.sends }),
+        o.txid ? el("dt", { text: "On chain" }) : null,
+        o.txid ? el("dd", { class: "wide" }, chainLine(S.chain[o.request_id], o)) : null,
         o.code || o.message ? el("dt", { class: o.status === "denied" ? "refusal" : "", text: o.status === "denied" ? "Refused" : "Code" }) : null,
         o.code || o.message ? el("dd", { class: "wide" + (o.status === "denied" ? " refusal" : "") }, o.code ? el("span", { class: "mono", text: o.code }) : null, o.message ? el("span", { class: "op-message", text: (o.code ? " — " : "") + o.message }) : null) : null));
     if (open) { li.append(tr); placed = true; }
@@ -1300,8 +1336,63 @@ async function openTrace(id) {
   if (S.traceId === id) { S.traceId = null; S.trace = null; render(); return; }
   S.traceId = id; S.trace = null; S.traceError = null;
   render();
-  await loadTrace(id, false);
+  const o = sortedOps(S.wallet).find((x) => x.request_id === id);
+  await Promise.allSettled([loadTrace(id, false), o && o.txid ? loadChain(id, o.txid, o.status) : null]);
   render();
+}
+
+// ----- what the chain shows -----
+
+function vis(isPublic) {
+  return el("span", { class: "vis " + (isPublic ? "vis-public" : "vis-hidden") }, icon(isPublic ? "eye" : "lock", 12), isPublic ? "public" : "hidden");
+}
+
+function notMined(c, o) {
+  const v = c && c.view;
+  if (v && v.state === "mempool") return "Not yet mined: the node holds it in its mempool.";
+  if (o && o.status === "lapsed") return "Never mined: this transaction lapsed.";
+  if (o && (o.status === "prepared" || o.status === "signed")) return "Not yet mined: not sent to the node yet.";
+  return "Not yet mined: the node does not know this transaction yet.";
+}
+
+// One line in the history: which facts are public and which are hidden, as the node shows them.
+function chainLine(c, o) {
+  if (!c || (!c.view && !c.error)) return el("span", { class: "muted", text: "reading the node…" });
+  if (!c.view) return el("span", { class: "inline-msg err", text: c.error });
+  const v = c.view;
+  if (!v.mined) return el("span", { class: "muted", text: notMined(c, o) });
+  const rows = v.rows || [];
+  const names = (pub) => rows.filter((r) => r.public === pub && r.key !== "shielded" && !(r.key === "binding" && r.value === "none")).map((r) => r.label.toLowerCase());
+  const hid = names(false), pub = names(true);
+  return el("span", { class: "chain-line" },
+    hid.length ? vis(false) : null, hid.length ? hid.join(", ") : null,
+    pub.length ? vis(true) : null, pub.length ? pub.join(", ") + (v.orchard_actions ? " · " + v.orchard_actions + " Orchard action" + (v.orchard_actions === 1 ? "" : "s") : "") : null);
+}
+
+// The panel under an open request: every fact the node shows, or hides, of its transaction.
+function chainPanel(id, o) {
+  const c = S.chain[id];
+  const head = el("div", { class: "chain-head" },
+    el("h4", { text: "What the chain shows" }),
+    el("span", { class: "chain-src", text: "read by the host from the node (getrawtransaction)" }));
+  if (!o || !o.txid) return el("section", { class: "chain" }, head, el("p", { class: "chain-wait", text: "No transaction: this request was not prepared." }));
+  if (!c || (!c.view && !c.error)) return el("section", { class: "chain" }, head, el("p", { class: "chain-wait", text: "Reading the node…" }));
+  if (!c.view) return el("section", { class: "chain" }, head, el("p", { class: "inline-msg err", text: "Cannot read the node: " + c.error }));
+  const v = c.view;
+  if (!v.mined) return el("section", { class: "chain" }, head, el("p", { class: "chain-wait", text: notMined(c, o) }));
+  const cu = CUSTODY[v.custody === "z" ? "z" : "t"];
+  return el("section", { class: "chain" }, head,
+    el("p", { class: "hint", style: "margin-top:4px" }, cu.name + " · mined at height ", el("span", { class: "mono", text: v.height }),
+      " · " + v.confirmations + (v.confirmations === 1 ? " confirmation" : " confirmations") + " · txid ", el("span", { class: "mono", title: v.txid, text: compact(v.txid, 8, 6) })),
+    el("dl", { class: "chain-rows" }, (v.rows || []).map((r) =>
+      el("div", {}, el("dt", { text: r.label }), el("dd", {}, vis(r.public)),
+        el("dd", { class: "chain-val" }, r.public && r.value != null ? r.value : null, el("span", { class: "chain-note", text: r.note }))))),
+    el("div", { class: "chain-counts" },
+      el("span", { class: "chip", text: "transparent inputs " + v.transparent_inputs }),
+      el("span", { class: "chip", text: "transparent outputs " + v.transparent_outputs }),
+      el("span", { class: "chip", text: "Orchard actions " + v.orchard_actions }),
+      el("span", { class: "chip", text: "fee " + (v.fee_zat == null ? "—" : zec(v.fee_zat) + " ZEC") }),
+      el("span", { class: "chip", text: v.binding ? "OP_RETURN binding present" : "no OP_RETURN binding" })));
 }
 
 function kvRows(pairs) {
@@ -1367,7 +1458,8 @@ function renderTrace() {
     ]),
     el("h3", { class: "sub-title", style: "margin-top:16px;margin-bottom:0", text: "Policy trace (" + trace.length + (trace.length === 1 ? " step" : " steps") + ", in order)" }),
     trace.length ? el("ol", { class: "wf-steps trace-steps" }, trace.map((t) => traceEntry(t)))
-      : el("p", { class: "empty", style: "margin-top:6px", text: "No trace: the request ended before the policy ran, or the policy needed no host call." }));
+      : el("p", { class: "empty", style: "margin-top:6px", text: "No trace: the request ended before the policy ran, or the policy needed no host call." }),
+    chainPanel(S.traceId, sortedOps(S.wallet).find((x) => x.request_id === S.traceId) || { txid: sum.txid, status: sum.status }));
 }
 
 // ----- start -----
