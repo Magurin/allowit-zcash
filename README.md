@@ -77,7 +77,7 @@ both FROST shares together can produce).
 | `orchard` | 0.17.0 | Orchard notes, keys, bundles, proofs |
 | `pczt` | 0.11.0 | Partially created Zcash transactions: build, prove, inspect, sign, extract |
 | `zcash_primitives`, `zcash_protocol`, `zcash_transparent`, `zcash_address`, `zcash_note_encryption`, `zip32` | 0.32.1, 0.12.1, 0.13.1, 0.15.1, 0.5.1, 0.3.0 | Transaction building, consensus parameters, unified addresses, memo decryption |
-| `frost-core`, `frost-rerandomized` | 3.0.0 | FROST 2-of-2 signing (the RedPallas ciphersuite is our own code, see [Limitations](#6-limitations)) |
+| `reddsa` (feature `frost`), `frost-core`, `frost-rerandomized` | 0.5.2, 3.0.0, 3.0.0 | FROST 2-of-2 signing with the Zcash Foundation's RedPallas ciphersuite (unaudited, see [Limitations](#6-limitations)) |
 | Own code in `crates/rail` | — | v5 transparent transactions with ZIP 244 digests, the P2SH script, ZIP 317 fees, the node client |
 | NEAR Intents 1Click API | read only, 2026-12-17 | Its field names shaped the mock venue ([spike S5](docs/spikes/S5-swap-quotes.md)); no call is made in the model |
 
@@ -304,10 +304,10 @@ set ([spike S2](docs/spikes/S2-custody-z.md)).
 
 - Zcash does not natively enforce spending policies: the host does, by refusing to co-sign. A compromised agent and
   host together can spend the whole wallet balance; funding is the hard cap.
-- The FROST(Pallas, BLAKE2b-512) ciphersuite (`crates/shielded/src/frost_pallas.rs`) is written in this repository
-  and is **experimental and unaudited**: for test networks only, and every run here is on Regtest. It uses a
-  function deprecated in `frost-core` 3.0.0, and ZIP 312 is a draft. Details and status:
-  [security model, W1](docs/security.md#w1-frost-ciphersuite-hand-written-and-unaudited).
+- Threshold signing uses the Zcash Foundation's FROST(Pallas, BLAKE2b-512) ciphersuite (`reddsa` 0.5.2), but it and
+  our use of it are **experimental and unaudited**: for test networks only, and every run here is on Regtest. It
+  uses a function deprecated in `frost-core` 3.0.0, and ZIP 312 is a draft. Details and status:
+  [security model, W1](docs/security.md#w1-threshold-signing-the-zcash-foundations-ciphersuite-unaudited).
 - The agent and the host hold the full viewing key of a Custody Z wallet and see its whole history.
 - Every key is a plain hex file under `localnet/data/`. Test keys only; never use a mainnet key.
 

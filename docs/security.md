@@ -204,23 +204,27 @@ hashes ([architecture](architecture.md#policy-sources)).
 
 ## 9. Known weaknesses
 
-### W1. FROST ciphersuite: hand-written and unaudited
+### W1. Threshold signing: the Zcash Foundation's ciphersuite, unaudited
 
 <!-- Status block: update this subsection when the ciphersuite changes. -->
 
-**Status in the submitted version:** the FROST(Pallas, BLAKE2b-512) ciphersuite is our own code,
-`crates/shielded/src/frost_pallas.rs`, on `frost-core` 3.0.0, because no published crate ships a RedPallas
-ciphersuite for `frost-core` 3 (S2 "What was awkward"). Its hash personalizations follow the old reddsa
-`frost-redpallas` naming; ZIP 312 (FROST for Zcash spend authorization) is a draft. Orchard fixes each spend's
-randomizer in the PCZT, so signing uses `frost_rerandomized::sign` with an external randomizer, deprecated in 3.0.0
-(pinned with `=`). Nothing of this is audited.
+**Status in the submitted version:** Custody Z signs with the Zcash Foundation's FROST(Pallas, BLAKE2b-512)
+ciphersuite, `reddsa` 0.5.2 `frost::redpallas::PallasBlake2b512`, on `frost-core` and `frost-rerandomized` 3.0.0,
+all pinned with `=`. The repository defines no ciphersuite of its own any more (until 2026-12-20 it did;
+`crates/shielded/src/frost_pallas.rs` now holds only conversions between the two curve-crate versions). Orchard
+fixes each spend's randomizer in the PCZT, so signing uses `frost_rerandomized::sign` with an external randomizer,
+deprecated in 3.0.0. ZIP 312 (FROST for Zcash spend authorization) is a draft. We know of no audit of this
+ciphersuite in this version, and our use of it (key derivation, the dealer split, the signing session, share
+sealing) is our own unaudited code. Test networks only.
+
+**What the tests check:** the generator is the Orchard SpendAuth basepoint; a 2-of-2 signature with `alpha` verifies
+under `rk` with `orchard`'s verifier and with `reddsa`'s `orchard::SpendAuth` verifier, and not under another sighash
+or under `ak`; the split's group key is `ak`; shares written before the switch load and sign unchanged
+([architecture, risks of Custody Z](architecture.md#risks-of-custody-z)).
 
 **What limits the damage:** the aggregate is an ordinary RedPallas signature that the node verifies; signers check
 `ak + [alpha] G = rk` and verify the aggregate before use; one share alone gives no valid signature (S2 step 6). A
 mismatch with a future standard changes the signers' side, not what the chain accepts.
-
-**Planned:** align the ciphersuite with the Zcash Foundation's FROST RedPallas implementation. Not part of the
-submitted version.
 
 ### W2. Proving under the host's lock
 
