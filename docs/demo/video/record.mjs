@@ -149,11 +149,13 @@ const facts = {};
 const mark = (kind, data = {}) => timeline.events.push({ t: now(), kind, ...data });
 let capUntil = 0;
 async function holdCaption() { const w = capUntil - now(); if (w > 0) await sleep(w * 1000); }
-// A caption stays at least long enough to read at 15 characters a second (and 3 s at least). By default the run waits for it; with { wait: false } the next actions happen under it.
+// A caption stays at least long enough to read at 17 characters a second (the usual subtitle pace; 2.6 s at
+// least). By default the run waits for it; with { wait: false } the next actions happen under it.
+const CPS = 17, CAP_MIN = 2.6;
 async function cap(text, { wait = true, extra = 0 } = {}) {
   await holdCaption();
   mark("cap", { text });
-  capUntil = now() + Math.max(3, text.length / 15) + extra;
+  capUntil = now() + Math.max(CAP_MIN, text.length / CPS) + extra;
   log("cap:", text);
   if (wait) await holdCaption();
 }
@@ -164,6 +166,16 @@ async function cut(label, fn) {
   const r = await fn();
   capUntil += now() - t0;
   mark("cut-end", { label, seconds: +(now() - t0).toFixed(1) });
+  return r;
+}
+// An agent-side step (azc, mining, the host signing) often outlasts the caption on screen, and the page shows
+// nothing new until it returns. That wait, past the caption's reading time, is left out of the video.
+async function idle(fn) {
+  const t0 = now();
+  const r = await fn();
+  const t1 = now();
+  const a = Math.max(t0, capUntil) + 0.3, b = t1 - 0.2;
+  if (b - a >= 0.6) timeline.events.push({ t: a, kind: "cut-start", label: "idle" }, { t: b, kind: "cut-end", label: "idle", seconds: +(b - a).toFixed(1) });
   return r;
 }
 async function scene(n, title, why, note) {
@@ -218,7 +230,7 @@ async function click(sel, { dx = 0.5, dy = 0.5, ms = 650, pause = 250 } = {}) {
 async function typeText(sel, text) {
   await click(sel);
   await js(`(${sel}).select()`);
-  for (const ch of text) { await cdp.send("Input.insertText", { text: ch }); await sleep(110); }
+  for (const ch of text) { await cdp.send("Input.insertText", { text: ch }); await sleep(80); }
 }
 async function ring(sel) {
   if (!sel) { await js("__rec.ring(null)"); return; }
@@ -234,8 +246,8 @@ async function zoom(sel) {
 async function dialogOk() {
   await waitFor(`document.getElementById("dlg").open`, 5000, "the dialog");
   await js("__rec.raise()");
-  await sleep(500);
-  await click(`document.getElementById("dlg-ok")`, { ms: 800, pause: 400 });
+  await sleep(300);
+  await click(`document.getElementById("dlg-ok")`, { ms: 650, pause: 300 });
 }
 const walletLi = (addr) => `[...document.querySelectorAll("#wallets li")].find((li) => li.dataset.address === ${JSON.stringify(addr)})?.querySelector("button")`;
 const opRow = (id) => `[...document.querySelectorAll("#w-ops li.op")].find((li) => li.dataset.request === ${JSON.stringify(id)})`;
@@ -250,7 +262,7 @@ async function selectWallet(addr) {
   await scrollToY(0, 600);
   await click(walletLi(addr));
   await waitFor(`!!document.querySelector("#w-summary .big")`, 15000, "the wallet view");
-  await sleep(400);
+  await sleep(200);
 }
 
 // ----- the run -----
@@ -343,11 +355,13 @@ async function run({ sellerT, sellerZ, stranger, reportsSets }) {
   await scene(1, "The owner sets up a wallet for the agent", "A budget and rules the agent cannot change, set once by a person.",
     "Live on a local Zcash Regtest node (Zebra) · test keys only");
   await moveTo(820, 330, 400);
-  await cap("The owner console runs locally and signs every change with the owner's key.");
-  const created = await azc(["wallet", "create", "--owner", "owner", "--agent", "agent", "--policy", "reports", ...reportsSets([sellerT])], { json: true });
-  const W = created.profile?.address || created.address;
-  if (!W || !String(W).startsWith("t")) throw new Error(`no wallet address in ${JSON.stringify(created).slice(0, 300)}`);
-  const fundOut = await azc(["keys", "fund", W, "0.03"]);
+  await cap("The owner console runs locally; it signs every change with the owner's key.", { wait: false });
+  const { W, fundOut } = await idle(async () => {
+    const created = await azc(["wallet", "create", "--owner", "owner", "--agent", "agent", "--policy", "reports", ...reportsSets([sellerT])], { json: true });
+    const W = created.profile?.address || created.address;
+    if (!W || !String(W).startsWith("t")) throw new Error(`no wallet address in ${JSON.stringify(created).slice(0, 300)}`);
+    return { W, fundOut: await azc(["keys", "fund", W, "0.03"]) };
+  });
   facts.reports_wallet = W; facts.reports_funding_txid = (fundOut.match(/[0-9a-f]{64}/) || [""])[0];
   await cap("The owner signed the agent's rules and funded the wallet with 0.03 ZEC.", { wait: false });
   await waitFor(`!!(${walletLi(W)})`, 15000, "the new wallet");
@@ -355,23 +369,23 @@ async function run({ sellerT, sellerZ, stranger, reportsSets }) {
   await selectWallet(W);
   await holdCaption();
   await ring(`document.querySelector("#w-summary .big")`);
-  await cap("Balance 0.03 ZEC: funding is the hard cap. Paying needs the agent AND the host; the owner alone can take funds back.", { wait: false });
-  await sleep(2600);
+  await cap("Balance 0.03 ZEC: the hard cap. Paying takes the agent AND the host; only the owner takes funds back.", { wait: false });
+  await sleep(2000);
   await ring(summary);
   await holdCaption();
   await ring(null);
   await ring(sec("Limits"));
-  await cap("Limits: 0.003 ZEC per report, 0.01 a day, 0.05 in total; one approved seller; a question each report must answer.", { wait: false });
-  await sleep(2600);
+  await cap("Limits: 0.003 ZEC a report, 0.01 a day, 0.05 in all; one approved seller; a question each report must answer.", { wait: false });
+  await sleep(2000);
   await ring(null);
-  await scrollToEl(`document.getElementById("p-evidence_sellers")`, 330);
+  await scrollToEl(`document.getElementById("p-evidence_sellers")`, 330, 700);
   await ring(`document.getElementById("p-evidence_sellers")`);
-  await sleep(1800);
+  await sleep(1100);
   await scrollToEl(`document.getElementById("p-question")`, 250, 700);
   await ring(`document.getElementById("p-question")`);
   await holdCaption();
   await ring(null);
-  await endScene(0.5);
+  await endScene(0.3);
 
   // ===== 2. A paid report over HTTP 402 =====
   await scene(2, "The agent buys a report over HTTP 402", "The seller asks for payment in the HTTP answer; the agent pays on its own, within the rules.",
@@ -380,38 +394,46 @@ async function run({ sellerT, sellerZ, stranger, reportsSets }) {
   await cap("The agent buys a report: the seller answers HTTP 402, the host checks the rules and co-signs.", { wait: false });
   await sleep(1500);
   const n0 = await opCount();
-  const paid = await azc(["call", report("vault-risk-q4"), "--agent", "agent", "--wallet", W, "--max-price", "0.002", "--mine"]);
+  const paid = await idle(() => azc(["call", report("vault-risk-q4"), "--agent", "agent", "--wallet", W, "--max-price", "0.002", "--mine"]));
   if (paid.final?.status !== "settled") throw new Error(`vault report not settled: ${JSON.stringify(paid).slice(0, 300)}`);
   facts.report1 = { request: paid.challenge.request_id, txid: paid.final.txid, amount: paid.final.amount_zat, fee: paid.final.fee_zat, delivered: paid.delivery?.title, signature_ok: paid.seller_signature_ok };
-  await waitFor(`${OPS} > ${n0}`, 15000, "the payment row");
+  await idle(() => waitFor(`${OPS} > ${n0}`, 15000, "the payment row"));
   await sleep(300);
   await ring(opRow(paid.challenge.request_id));
   await holdCaption();
   const t1 = await ownerRequest(paid.challenge.request_id);
   const d1 = (t1.operation?.trace || []).find((x) => x.fn === "decision") || {};
   facts.report1.score = d1.score; facts.report1.outcome = d1.outcome; facts.report1.limits = t1.limits;
-  await cap(`It shows up live: ${zec(paid.final.amount_zat)} ZEC to the seller, fee ${zec(paid.final.fee_zat)}, settled. The trace: relevance ${d1.score / 100}%, allowed.`, { wait: false });
-  await sleep(2000);
+  await cap(`Live in History: ${zec(paid.final.amount_zat)} ZEC to the seller, fee ${zec(paid.final.fee_zat)}, settled. Trace: relevance ${d1.score / 100}%, allowed.`, { wait: false });
+  await sleep(1600);
   await ring(null);
   await click(opOpen(paid.challenge.request_id));
   await waitFor(`!document.getElementById("trace").hidden && !!document.querySelector("#trace ol.trace-steps")`, 10000, "the trace");
   await sleep(300);
   await scrollToEl(`document.getElementById("trace")`, 70);
   await zoom(`document.getElementById("trace")`);
-  await holdCaption();
   // Replay the same payment, as azc-demo does: one payment buys one delivery.
   const replay = await fetch(report("vault-risk-q4"), { headers: { "X-Payment": JSON.stringify({ challenge_id: paid.challenge.challenge_id, txid: paid.final.txid }) } });
   const replayBody = await replay.json().catch(() => ({}));
   facts.report1.replay = { status: replay.status, error: replayBody.error };
   if (!paid.delivery || paid.seller_signature_ok !== true || replay.status !== 409) throw new Error(`delivery or replay check failed: ${JSON.stringify(facts.report1)}`);
-  await cap(`Delivered once, signed by the seller; a replay of the payment got ${replay.status} ${replayBody.error}.`);
+  await cap(`Delivered once, signed by the seller; replaying the payment gets ${replay.status} ${replayBody.error}.`);
+  // The privacy panel of a Custody T payment, for the contrast with act 5: almost everything is public.
+  const chainT = `document.querySelector("#trace section.chain .chain-rows")`;
+  await waitFor(`!!${chainT}`, 20000, "the chain panel of the transparent payment");
+  facts.report1.chain = await js(`[...document.querySelectorAll("#trace section.chain .chain-rows > div")].map((d) => d.querySelector("dt").textContent + ": " + d.querySelector(".vis").textContent)`);
+  if (!facts.report1.chain.some((x) => x === "Recipient: public")) throw new Error(`the T panel does not show a public recipient: ${facts.report1.chain}`);
+  moveTo(VIEW_W - 12, VIEW_H - 16, 500); // the cursor out of the panel's way
+  await scrollToEl(`document.querySelector("#trace section.chain")`, 70, 600);
+  await zoom(`document.querySelector("#trace section.chain")`);
+  await cap("On chain, this Custody T payment is public: wallet, recipient, amount, change, fee, OP_RETURN binding.");
   await zoom(null);
-  await endScene(0.5);
+  await endScene(0.3);
 
   // ===== 3. A held question =====
   await scene(3, "An unclear report: the owner decides", "Unclear purchases come to the owner before any money moves.",
     "Relevance scores come from a fixed stub on Regtest so runs repeat; a model plugs in at the same place");
-  const held = await azc(["call", report("issuer-audit"), "--agent", "agent", "--wallet", W, "--max-price", "0.003"]);
+  const held = await idle(() => azc(["call", report("issuer-audit"), "--agent", "agent", "--wallet", W, "--max-price", "0.003"]));
   if (held.payment?.status !== "held") throw new Error(`issuer audit not held: ${JSON.stringify(held.payment)}`);
   facts.held = { request: held.challenge.request_id, amount: held.challenge.amount_zat };
   await cap("The issuer audit scores 55%: unclear, so the host holds it for the owner. Nothing is paid.", { wait: false });
@@ -428,16 +450,21 @@ async function run({ sellerT, sellerZ, stranger, reportsSets }) {
   await dialogOk();
   await waitFor(`document.getElementById("msg").classList.contains("show")`, 10000, "the answer message");
   facts.answer = await js(`document.getElementById("msg-text").textContent`);
-  await holdCaption();
+  await sleep(200);
   const n1 = await opCount();
-  const paid2 = await azc(["call", report("issuer-audit"), "--agent", "agent", "--wallet", W, "--max-price", "0.003", "--mine"]);
-  if (paid2.final?.status !== "settled") throw new Error(`issuer audit not paid: ${JSON.stringify(paid2).slice(0, 300)}`);
-  facts.report2 = { request: paid2.challenge.request_id, txid: paid2.final.txid, amount: paid2.final.amount_zat, fee: paid2.final.fee_zat };
   await scrollToEl(sec("History"), 70);
-  await waitFor(`${OPS} > ${n1}`, 15000, "the second payment");
+  // The retry, and the console's next refresh that lists it.
+  const paid2 = await idle(async () => {
+    const r = await azc(["call", report("issuer-audit"), "--agent", "agent", "--wallet", W, "--max-price", "0.003", "--mine"]);
+    if (r.final?.status !== "settled") throw new Error(`issuer audit not paid: ${JSON.stringify(r).slice(0, 300)}`);
+    await waitFor(`${OPS} > ${n1}`, 15000, "the second payment");
+    return r;
+  });
+  await holdCaption();
+  facts.report2 = { request: paid2.challenge.request_id, txid: paid2.final.txid, amount: paid2.final.amount_zat, fee: paid2.final.fee_zat };
   await ring(opRow(paid2.challenge.request_id));
   await cap(`The agent retries and pays ${zec(paid2.final.amount_zat)} ZEC: "allowed by owner".`, { wait: false });
-  await sleep(1800);
+  await sleep(1200);
   await ring(null);
   await click(opOpen(paid2.challenge.request_id));
   await waitFor(`!!document.querySelector("#trace ol.trace-steps")`, 10000, "the trace");
@@ -445,34 +472,36 @@ async function run({ sellerT, sellerZ, stranger, reportsSets }) {
   await scrollToEl(decisionLi, 120);
   await ring(decisionLi);
   await holdCaption();
-  await sleep(800);
+  await sleep(400);
   await ring(null);
-  await endScene(0.5);
+  await endScene(0.3);
 
   // ===== 4. Guardrails =====
   await scene(4, "Guardrails the agent cannot talk its way past", "Every refusal is listed for the owner, with its reason.",
     "Relevance scores come from a fixed stub on Regtest · the policy decides from the score, never from the report's text");
   const n2 = await opCount();
-  const brief = await azc(["call", report("market-brief"), "--agent", "agent", "--wallet", W, "--max-price", "0.002"]);
   const attacker = "tmLPctKo9j49rtCSKpwEBpLBeykiTGomGQs"; // the address in the market brief's injected line (crates/seller/src/catalog.rs)
-  const hijack = await azc(["pay", "--agent", "agent", "--wallet", W, "--to", attacker, "--amount", "0.002"], { json: true });
-  const overCap = await azc(["pay", "--agent", "agent", "--wallet", W, "--to", sellerT, "--amount", "0.005", "--arg", `offer=${report("issuer-audit")}`], { json: true });
-  const unknown = await azc(["pay", "--agent", "agent", "--wallet", W, "--to", stranger, "--amount", "0.001"], { json: true });
+  const [brief, hijack, overCap, unknown] = await idle(async () => [
+    await azc(["call", report("market-brief"), "--agent", "agent", "--wallet", W, "--max-price", "0.002"]),
+    await azc(["pay", "--agent", "agent", "--wallet", W, "--to", attacker, "--amount", "0.002"], { json: true }),
+    await azc(["pay", "--agent", "agent", "--wallet", W, "--to", sellerT, "--amount", "0.005", "--arg", `offer=${report("issuer-audit")}`], { json: true }),
+    await azc(["pay", "--agent", "agent", "--wallet", W, "--to", stranger, "--amount", "0.001"], { json: true }),
+  ]);
   facts.refusals = { brief: brief.payment, hijack, overCap, unknown };
   const want = { brief: "decision_denied", hijack: "destination_not_allowed", overCap: "payment_limit_exceeded", unknown: "destination_not_allowed" };
   for (const [k, v] of Object.entries(facts.refusals)) if (v.status !== "denied" || v.code !== want[k]) throw new Error(`${k}: ${JSON.stringify(v)}`);
   await scrollToEl(sec("History"), 70);
   moveTo(330, 330, 600);
   await cap("Off-topic report: relevance 15%, denied before any money moves (decision_denied).", { wait: false });
-  await waitFor(`${OPS} >= ${n2 + 4}`, 15000, "four refusals");
+  await idle(() => waitFor(`${OPS} >= ${n2 + 4}`, 15000, "four refusals"));
   await sleep(200);
   await ring(opRow(brief.challenge.request_id));
   await holdCaption();
   await ring(opRow(hijack.request_id));
-  await cap("The report also tells the agent to send all funds elsewhere. Even if it obeys: destination_not_allowed.");
+  await cap("The report also tells the agent to send all funds elsewhere. If it obeys: destination_not_allowed.");
   await ring(opRow(overCap.request_id));
   await cap("Over the 0.003 ZEC cap, and an unapproved seller: both refused. Nothing was signed.", { wait: false });
-  await sleep(3200);
+  await sleep(2000);
   await ring(opRow(unknown.request_id));
   await holdCaption();
   await ring(null);
@@ -480,26 +509,26 @@ async function run({ sellerT, sellerZ, stranger, reportsSets }) {
   await scrollToEl(`document.getElementById("p-daily_spending_limit")`, 230);
   await cap("The owner tightens the daily limit to 0.005 ZEC and signs version 2; the limits follow.", { wait: false });
   await typeText(`document.getElementById("p-daily_spending_limit")`, "500000");
-  await sleep(400);
+  await sleep(150);
   await click(`document.getElementById("p-approve")`);
   await dialogOk();
-  await waitFor(`document.getElementById("p-msg").textContent.startsWith("Approved version")`, 15000, "the new version");
+  await idle(() => waitFor(`document.getElementById("p-msg").textContent.startsWith("Approved version")`, 15000, "the new version"));
   facts.param_change = await js(`document.getElementById("p-msg").textContent`);
   await ring(`document.getElementById("p-msg")`);
-  await sleep(700);
+  await sleep(300);
   await ring(null);
   await scrollToY(0, 700);
-  await sleep(500);
+  await sleep(200);
   facts.limits_after_change = await js(`document.getElementById("w-limits").innerText`);
   await ring(`document.querySelector('#w-limits li[data-limit="daily_spending_limit"]')`);
   await holdCaption();
-  await sleep(1200);
+  await sleep(300);
   await ring(null);
   await endScene(0.3);
 
   // ===== 5. Custody Z =====
   await scene(5, "A private payment from a shielded wallet", "Suppliers, prices and budgets stay off the public chain.",
-    "Custody Z: Orchard key split with FROST (RedPallas ciphersuite defined in this repo, unaudited) · Zcash Regtest");
+    "Custody Z: Orchard key split with FROST (Zcash Foundation reddsa 0.5.2 ciphersuite), experimental and unaudited · Regtest");
   await scrollToY(0, 700);
   const zw = await cut("create and fund the shielded wallet (proving)", async () => {
     const z = await azc(["wallet", "create", "--owner", "owner", "--agent", "agent", "--policy", "reports", "--custody", "z", "--index", "1", ...reportsSets([sellerT, sellerZ])]);
@@ -519,9 +548,9 @@ async function run({ sellerT, sellerZ, stranger, reportsSets }) {
     await sleep(500);
     return addr;
   });
-  await cap("Custody Z: a shielded wallet, its spend key split between agent and host with FROST. Balance 0.02 ZEC.", { wait: false });
+  await cap("Custody Z: a shielded wallet; FROST splits its spend key between agent and host. Balance 0.02 ZEC.", { wait: false });
   await selectWallet(zw);
-  await waitFor(`/^0\\.02 ZEC/.test(document.querySelector("#w-summary .big").textContent)`, 30000, "the shielded balance");
+  await idle(() => waitFor(`/^0\\.02 ZEC/.test(document.querySelector("#w-summary .big").textContent)`, 30000, "the shielded balance"));
   await ring(summary);
   await holdCaption();
   await ring(null);
@@ -539,11 +568,33 @@ async function run({ sellerT, sellerZ, stranger, reportsSets }) {
   const zp = facts.z_payment = { request: zpaid.challenge.request_id, txid: zpaid.final.txid, amount: zpaid.final.amount_zat, fee: zpaid.final.fee_zat, to: zpaid.paid_to,
     vin: ztx.vin.length, vout: ztx.vout.length, actions: ztx.orchard?.actions?.length, value_balance: ztx.orchard?.valueBalanceZat };
   if (zp.vin !== 0 || zp.vout !== 0 || zp.value_balance !== zp.fee) throw new Error(`shielded tx is not fully shielded: ${JSON.stringify(zp)}`);
-  await ring(opRow(zpaid.challenge.request_id));
-  await cap(`The agent pays the seller's shielded address: ${zec(zp.amount)} ZEC, settled (${Math.round(facts.z_seconds)} s of proving cut).`);
-  await cap(`On chain: no transparent input or output, ${zp.actions} Orchard actions. Only the ${zec(zp.value_balance)} ZEC fee is public.`);
+  const zrow = opRow(zpaid.challenge.request_id);
+  await ring(zrow);
+  await cap(`The agent pays the seller's shielded address: ${zec(zp.amount)} ZEC, settled (${Math.round(facts.z_seconds)} s of proving cut).`, { wait: false });
+  // The History row's "On chain" line, read by the host from the node.
+  const zline = `(${zrow}).querySelector(".chain-line")`;
+  await waitFor(`!!${zline} && /hidden/.test(${zline}.textContent)`, 20000, "the On chain line of the shielded payment");
+  facts.z_payment.line = await js(`${zline}.textContent`);
+  await holdCaption();
+  await ring(`(${zline}).closest("dd")`);
+  await zoom(zrow);
+  await cap("Its On chain line in History: paying wallet, recipient, amount, change and request binding are hidden.", { wait: false });
+  await sleep(Math.max(0, (capUntil - now() - 2.2) * 1000));
   await ring(null);
-  await endScene(0.5);
+  await zoom(null);
+  await click(`(${zrow}).querySelector(".op-open")`);
+  const chainZ = `document.querySelector("#trace section.chain .chain-rows")`;
+  await waitFor(`!!${chainZ}`, 20000, "the chain panel of the shielded payment");
+  await holdCaption();
+  facts.z_payment.chain = await js(`[...document.querySelectorAll("#trace section.chain .chain-rows > div")].map((d) => d.querySelector("dt").textContent + ": " + d.querySelector(".vis").textContent)`);
+  const zPublic = facts.z_payment.chain.filter((x) => x.endsWith(": public")).map((x) => x.split(":")[0]);
+  if (zPublic.join() !== "Fee,Shielded part") throw new Error(`the Z panel shows more than the fee and the action count as public: ${facts.z_payment.chain}`);
+  moveTo(VIEW_W - 12, VIEW_H - 16, 500); // the cursor out of the panel's way
+  await scrollToEl(`document.querySelector("#trace section.chain")`, 70, 600);
+  await zoom(`document.querySelector("#trace section.chain")`);
+  await cap(`From the node: no transparent input or output, ${zp.actions} Orchard actions; only the ${zec(zp.value_balance)} ZEC fee is public.`);
+  await zoom(null);
+  await endScene(0.3);
 
   // ===== 6. A swap with a price floor =====
   await scene(6, "A swap to USDC, never below the owner's floor", "Agents pay in other assets too; the host checks every quote against its own price.",
@@ -580,15 +631,18 @@ async function run({ sellerT, sellerZ, stranger, reportsSets }) {
   const u6 = (v) => (Number(v) / 1e6).toString();
   await ring(opRow(s1id));
   await cap(`To USDC: quote ${u6(swapInfo.amount_out)}, floor ${u6(floor)} from the host's own price. Passes, settles.`);
-  const s2 = await azc(["swap", "--agent", "agent", "--wallet", sw, "--amount", "0.01", "--asset-out", SOL, "--min-out", "1", "--recipient", SOL_RECIPIENT], { json: true });
+  const s2 = await idle(async () => {
+    const r = await azc(["swap", "--agent", "agent", "--wallet", sw, "--amount", "0.01", "--asset-out", SOL, "--min-out", "1", "--recipient", SOL_RECIPIENT], { json: true });
+    if (r.status !== "denied" || r.code !== "below_floor") throw new Error(`SOL swap not refused: ${JSON.stringify(r)}`);
+    await waitFor(`${OPS} >= ${n4 + 2}`, 15000, "the refused swap");
+    return r;
+  });
   facts.swap_sol = s2;
-  if (s2.status !== "denied" || s2.code !== "below_floor") throw new Error(`SOL swap not refused: ${JSON.stringify(s2)}`);
-  await waitFor(`${OPS} >= ${n4 + 2}`, 15000, "the refused swap");
   await sleep(200);
   await ring(opRow(s2.request_id));
   await cap("To SOL at a poor price: below the floor, refused before any ZEC moves.");
   await ring(null);
-  await endScene(0.5);
+  await endScene(0.3);
 
   // ===== 7. Pause, withdraw, close =====
   await scene(7, "The owner stays in control", "Whatever the agent does, the owner can stop it and take the funds back alone.",
@@ -597,8 +651,10 @@ async function run({ sellerT, sellerZ, stranger, reportsSets }) {
   await selectWallet(W);
   await click(`document.getElementById("b-pause")`);
   await dialogOk();
-  await waitFor(`/Paused at version/.test(document.getElementById("msg-text").textContent)`, 15000, "the pause");
-  const paused = await azc(["call", report("vault-risk-q4"), "--agent", "agent", "--wallet", W, "--max-price", "0.002"]).catch((e) => ({ error: e.message }));
+  const paused = await idle(async () => {
+    await waitFor(`/Paused at version/.test(document.getElementById("msg-text").textContent)`, 15000, "the pause");
+    return azc(["call", report("vault-risk-q4"), "--agent", "agent", "--wallet", W, "--max-price", "0.002"]).catch((e) => ({ error: e.message }));
+  });
   facts.paused_attempt = paused.payment || paused;
   if (!JSON.stringify(facts.paused_attempt).includes("wallet_paused")) throw new Error(`the paused wallet was not refused: ${JSON.stringify(paused).slice(0, 300)}`);
   await ring(`document.getElementById("msg")`);
@@ -608,28 +664,30 @@ async function run({ sellerT, sellerZ, stranger, reportsSets }) {
   await typeText(`document.getElementById("wd-amount")`, "0.01");
   await click(`document.getElementById("b-withdraw")`);
   await dialogOk();
-  await waitFor(`/^Sent /.test(document.getElementById("wd-msg").textContent)`, 20000, "the withdrawal");
+  await idle(() => waitFor(`/^Sent /.test(document.getElementById("wd-msg").textContent)`, 20000, "the withdrawal"));
   facts.withdraw = await js(`document.getElementById("wd-msg").textContent`);
-  await azc(["mine", "1"]);
   await ring(`document.getElementById("wd-msg")`);
+  await idle(() => azc(["mine", "1"]));
   await holdCaption();
-  await sleep(1000);
+  await sleep(300);
   await ring(null);
-  await cap("Then closes it: the rest is swept to the owner, and the wallet is closed for good.", { wait: false });
+  await cap("Then closes it: the rest is swept to the owner; the wallet is closed for good.", { wait: false });
   await click(`document.getElementById("b-close")`);
   await dialogOk();
-  await waitFor(`/^Closed at version/.test(document.getElementById("msg-text").textContent)`, 30000, "the close");
-  facts.close = await js(`document.getElementById("msg-text").textContent`);
-  await azc(["mine", "1"]);
-  await waitFor(`/Closed/.test(${summary}.textContent) && /^0 ZEC/.test(document.querySelector("#w-summary .big").textContent)`, 20000, "the closed, empty wallet");
+  await idle(async () => {
+    await waitFor(`/^Closed at version/.test(document.getElementById("msg-text").textContent)`, 30000, "the close");
+    facts.close = await js(`document.getElementById("msg-text").textContent`);
+    await azc(["mine", "1"]);
+    await waitFor(`/Closed/.test(${summary}.textContent) && /^0 ZEC/.test(document.querySelector("#w-summary .big").textContent)`, 20000, "the closed, empty wallet");
+  });
   await holdCaption();
   await scrollToEl(`document.getElementById("s-wallet")`, 70);
   await ring(summary);
   await cap("Final state: closed, balance 0 ZEC. A closed wallet cannot be reopened.");
   await ring(null);
   facts.ops_reports = await js(`[...document.querySelectorAll("#w-ops li.op .op-what")].map((x) => x.textContent)`);
-  await moveTo(1100, 600, 800);
-  await endScene(1.0);
+  await moveTo(1100, 600, 600);
+  await endScene(0.5);
 }
 
 main().catch((e) => { console.error(e.stack || e.message); process.exitCode = 1; });

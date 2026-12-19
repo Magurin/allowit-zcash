@@ -1,12 +1,15 @@
 """Composes the owner-flow video from what record.mjs captured.
 
     python docs/demo/video/compose.py --work <dir> [--out docs/demo/video/allowit-zcash-owner-flow.mp4] [--crf 21]
+    python docs/demo/video/compose.py --work <dir> --narration [narrate.py options]   # the narrated version
     python docs/demo/video/compose.py --work <dir> --stills <dir>      # one PNG from the middle of every part
 
 Reads <dir>/timeline.json, <dir>/frames.jsonl, <dir>/frames/*.jpg and <dir>/facts.json. Draws the title
 cards and the caption bar with Pillow in the Allowit look (paper, ink, Manrope), plays the real frames at
 their recorded pace (the cut-outs marked by record.mjs are left out, with a short cross-fade), zooms gently
-where the recorder asked for it, fades between the parts and pipes 1920x1080 RGB at 30 fps into ffmpeg (H.264, yuv420p, no audio).
+where the recorder asked for it, fades between the parts and pipes 1920x1080 RGB at 30 fps into ffmpeg
+(libx264 preset medium, 4 threads, yuv420p). Without --narration the video has no audio track; with it, the
+silent video goes to <dir>/silent.mp4 and narrate.py voices narration.md over it into --out (AAC).
 """
 
 import argparse
@@ -31,7 +34,8 @@ RULE_STRONG = (0xC9, 0xC9, 0xC5)  # rgba(17, 17, 16, .24) on paper
 TRACE = (0xF3, 0x46, 0x32)
 # The app's fonts, as the console serves them (OFL 1.1, licences beside them).
 FONTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "crates", "cli", "console", "fonts")
-INTRO_S, CARD_S, OUTRO_S, FADE_S, XFADE_S, ZOOM_S = 4.0, 2.0, 8.5, 0.35, 0.3, 0.8
+INTRO_S, CARD_S, OUTRO_S, FADE_S, XFADE_S, ZOOM_S = 3.8, 1.5, 7.0, 0.3, 0.3, 0.8
+THREADS = "4"                    # the machine is shared: x264 on at most four threads, no GPU
 
 
 def font(name, size, weight=None):
@@ -142,7 +146,7 @@ def kicker(d, y, text):
     spaced(d, (160, y), text, F_KICK, MUTED, 4)
 
 
-def intro_card():
+def intro_card(narrated=True):
     img, d = card_base()
     pill(d, 140, 300, "Payments & Commerce", F_PILL)
     x, y = 132, 386
@@ -153,7 +157,8 @@ def intro_card():
     d.text((x, y), "Zcash", font=F_BIG, fill=INK)
     d.text((140, 548), "A wallet for an AI agent, with the owner's rules built in.", font=F_SUB, fill=INK)
     d.text((140, 612), "The owner's flow, in the owner console: what the owner sees and does.", font=F_WHY, fill=MUTED)
-    footer(d, "Everything shown runs live on a local Zcash Regtest node (Zebra 8.0.1). Test keys only.", "No audio: captions carry the story")
+    footer(d, "Everything shown runs live on a local Zcash Regtest node (Zebra 8.0.1). Test keys only.",
+           "Narrated; the captions carry the same story" if narrated else "No audio: captions carry the story")
     return img
 
 
@@ -178,7 +183,8 @@ def outro_card(facts):
     r1, r2, z = facts["report1"], facts["report2"], facts["z_payment"]
     zec = lambda zat: (f"{zat / 1e8:.8f}").rstrip("0").rstrip(".")
     items = [
-        f"Every payment as it happened: reports for {zec(r1['amount'])}, {zec(r2['amount'])} and {zec(z['amount'])} ZEC (one shielded), and a swap.",
+        f"Every payment as it happened, and what the chain shows of it: reports for {zec(r1['amount'])}, {zec(r2['amount'])} "
+        f"and {zec(z['amount'])} ZEC (one shielded), and a swap.",
         "One unclear purchase held, then allowed with one signed click.",
         "Every refusal with its reason, and a limit changed in the console.",
         "Pause, a withdrawal by the owner alone, and close.",
@@ -196,8 +202,9 @@ def outro_card(facts):
     y += 34
     d.text((140, y), "Honest notes", font=F_HEAD, fill=INK)
     y += 50
-    notes = "Local Zebra 8.0.1 Regtest node, test keys only · the swap venue is a mock of NEAR Intents 1Click · " \
-            "relevance scores come from a fixed stub · the FROST RedPallas ciphersuite is defined here and unaudited"
+    notes = "Local Zebra 8.0.1 Regtest node, test keys only · the swap venue is a local mock of the NEAR Intents 1Click API · " \
+            "relevance scores come from a fixed stub · FROST signing (Zcash Foundation reddsa 0.5.2 ciphersuite) is experimental " \
+            "and unaudited · Zcash does not enforce the rules: the host enforces them by refusing to co-sign"
     for line in wrap(d, notes, F_SMALL, W - 320):
         d.text((140, y), line, font=F_SMALL, fill=MUTED)
         y += 40
@@ -252,9 +259,9 @@ def load(work):
     return tl, frames, facts
 
 
-def plan(tl, facts):
+def plan(tl, facts, narrated=True):
     """The parts in order: cards and live scenes. A live scene keeps its on-air intervals of wall time."""
-    parts = [{"kind": "card", "img": intro_card(), "dur": INTRO_S, "name": "intro"}]
+    parts = [{"kind": "card", "img": intro_card(narrated), "dur": INTRO_S, "name": "intro"}]
     ev = tl["events"]
     i = 0
     while i < len(ev):
@@ -396,12 +403,17 @@ def main():
     ap.add_argument("--out", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "allowit-zcash-owner-flow.mp4"))
     ap.add_argument("--crf", default="21")
     ap.add_argument("--stills", help="write one PNG from the middle of every part into this directory, and no video")
-    args = ap.parse_args()
+    ap.add_argument("--narration", action="store_true",
+                    help="render the silent video to <work>/silent.mp4, then voice narration.md over it into --out (see narrate.py)")
+    args, rest = ap.parse_known_args()
+    if rest and not args.narration:
+        ap.error(f"unrecognized arguments: {' '.join(rest)}")
     tl, frames, facts = load(args.work)
     view = tl["view"]
     fw, fh = round(view["width"] * view["dpr"]), round(view["height"] * view["dpr"])
     fr = Frames(args.work, frames, fw, fh)
-    parts = plan(tl, facts)
+    parts = plan(tl, facts, narrated=args.narration or bool(args.stills))
+    video_out = os.path.join(args.work, "silent.mp4") if args.narration else args.out
     total = sum(p["dur"] for p in parts)
     print(f"{len(parts)} parts, {total:.1f} s, {len(frames)} source frames")
     for p in parts:
@@ -434,8 +446,8 @@ def main():
         return
 
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
-           "-c:v", "libx264", "-preset", "slow", "-crf", args.crf, "-tune", "stillimage", "-pix_fmt", "yuv420p",
-           "-r", str(FPS), "-movflags", "+faststart", "-an", args.out]
+           "-c:v", "libx264", "-preset", "medium", "-threads", THREADS, "-crf", args.crf, "-tune", "stillimage", "-pix_fmt", "yuv420p",
+           "-r", str(FPS), "-movflags", "+faststart", "-an", video_out]
     ff = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     n = 0
     for p in parts:
@@ -464,7 +476,10 @@ def main():
     ff.stdin.close()
     if ff.wait() != 0:
         sys.exit("ffmpeg failed")
-    print(f"wrote {args.out}: {n} frames, {n / FPS:.1f} s")
+    print(f"wrote {video_out}: {n} frames, {n / FPS:.1f} s")
+    if args.narration:
+        import narrate
+        narrate.main(["--work", args.work, "--video", video_out, "--out", args.out] + rest)
 
 
 if __name__ == "__main__":
