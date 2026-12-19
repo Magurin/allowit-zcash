@@ -4,7 +4,10 @@
 //! (the PCZT carries it), and `rk = ak + [alpha] G` is fixed before anyone signs. The FROST
 //! signers therefore take `alpha` from the PCZT, check it against `rk` themselves, and use
 //! `frost_rerandomized`'s randomizer-taking `sign` (marked deprecated in 3.0.0 in favour of a
-//! randomizer derived from the round-1 commitments, which Orchard's flow cannot use).
+//! randomizer derived from the round-1 commitments, which Orchard's flow cannot use). That
+//! function is the Zcash Foundation's (it randomizes the key package and calls
+//! `frost_core::round2::sign`); `alpha` is fixed in the proved PCZT before any round-1
+//! commitment exists, so it cannot depend on the commitments.
 
 use std::collections::BTreeMap;
 
@@ -20,7 +23,10 @@ use group::GroupEncoding;
 use pasta_curves::pallas;
 use rand_core_06::OsRng;
 
-use crate::{frost_pallas::spendauth_basepoint, keys::Frost};
+use crate::{
+    frost_pallas::{frost_scalar, spendauth_basepoint},
+    keys::Frost,
+};
 
 /// Round 1 of one signer: its nonces (kept) and its commitments (sent to the coordinator).
 ///
@@ -44,8 +50,10 @@ pub fn randomized_key(
     public: &PublicKeyPackage<Frost>,
     alpha: &pallas::Scalar,
 ) -> Result<[u8; 32]> {
-    let params =
-        RandomizedParams::from_randomizer(public.verifying_key(), Randomizer::from_scalar(*alpha));
+    let params = RandomizedParams::from_randomizer(
+        public.verifying_key(),
+        Randomizer::from_scalar(frost_scalar(alpha)),
+    );
     let bytes = params
         .randomized_verifying_key()
         .serialize()
@@ -87,8 +95,13 @@ pub fn round2(
         "alpha does not randomize ak to the action's rk"
     );
     #[allow(deprecated)]
-    frost_rerandomized::sign(package, &nonces, key, Randomizer::from_scalar(*alpha))
-        .map_err(|e| anyhow!("round 2: {e}"))
+    frost_rerandomized::sign(
+        package,
+        &nonces,
+        key,
+        Randomizer::from_scalar(frost_scalar(alpha)),
+    )
+    .map_err(|e| anyhow!("round 2: {e}"))
 }
 
 /// Aggregates the signature shares into one RedPallas `SpendAuthSig` under `rk`.
@@ -98,8 +111,10 @@ pub fn aggregate(
     public: &PublicKeyPackage<Frost>,
     alpha: &pallas::Scalar,
 ) -> Result<[u8; 64]> {
-    let params =
-        RandomizedParams::from_randomizer(public.verifying_key(), Randomizer::from_scalar(*alpha));
+    let params = RandomizedParams::from_randomizer(
+        public.verifying_key(),
+        Randomizer::from_scalar(frost_scalar(alpha)),
+    );
     let sig = frost_rerandomized::aggregate(package, shares, public, &params)
         .map_err(|e| anyhow!("aggregate: {e}"))?;
     let bytes = sig.serialize().map_err(|e| anyhow!("signature: {e}"))?;
@@ -200,6 +215,49 @@ mod tests {
                 &alpha,
             );
             assert!(agg.is_err());
+        }
+    }
+
+    /// A 2-of-2 signature through the Zcash Foundation's ciphersuite, re-randomized by `alpha`,
+    /// is an Orchard `SpendAuthSig` under `rk = ak + [alpha] G`: `orchard`'s own randomization
+    /// of `ak` gives the same `rk`, and both `orchard`'s verifier (`reddsa` 0.6.1) and `reddsa`
+    /// 0.5.2's `orchard::SpendAuth` verifier accept the signature; a different sighash or `rk`
+    /// is refused.
+    #[test]
+    fn zf_two_of_two_signature_verifies_as_orchard_spend_auth() {
+        use orchard::primitives::redpallas::{SpendAuth, VerificationKey};
+        for i in 0..8u8 {
+            let owner = OwnerKey::generate();
+            let split = owner.split().unwrap();
+            let alpha = scalar_from_wide(&[i.wrapping_mul(31).wrapping_add(1); 64]);
+            let rk = randomized_key(&split.public, &alpha).unwrap();
+
+            let ak = VerificationKey::<SpendAuth>::try_from(owner.ak_bytes()).unwrap();
+            assert_eq!(<[u8; 32]>::from(&ak.randomize(&alpha)), rk);
+
+            let sighash = [i; 32];
+            let sig = sign_two_of_two(
+                &split.agent,
+                &split.server,
+                &split.public,
+                &alpha,
+                &rk,
+                &sighash,
+            )
+            .unwrap();
+            verify_spend_auth(&rk, &sighash, &sig).unwrap();
+
+            let zf_rk =
+                reddsa::VerificationKey::<reddsa::orchard::SpendAuth>::try_from(rk).unwrap();
+            zf_rk
+                .verify(
+                    &sighash,
+                    &reddsa::Signature::<reddsa::orchard::SpendAuth>::from(sig),
+                )
+                .unwrap();
+
+            assert!(verify_spend_auth(&rk, &[i ^ 0xFF; 32], &sig).is_err());
+            assert!(verify_spend_auth(&owner.ak_bytes(), &sighash, &sig).is_err());
         }
     }
 

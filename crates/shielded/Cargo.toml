@@ -27,6 +27,8 @@ pasta_curves = "=0.6.4"
 pczt = { version = "=0.11.0", features = ["orchard", "transparent", "zcp-builder", "io-finalizer", "spend-finalizer", "prover", "signer", "tx-extractor"] }
 rand = "=0.10.5"
 rand_core_06 = { package = "rand_core", version = "0.6", features = ["getrandom"] }
+# The Zcash Foundation's FROST(Pallas, BLAKE2b-512) ciphersuite (built on pasta_curves 0.5).
+reddsa = { version = "=0.5.2", features = ["frost"] }
 secp256k1 = "0.33"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
