@@ -114,3 +114,8 @@ withdraws and closes Custody Z wallets as well. See [the architecture](docs/arch
 | `crates/seller` | `azc-seller`: the 402 test seller |
 | `crates/venue` | `azc-venue`: a mock of the 1Click swap API on Regtest (prices and the output chain are pretend; see the architecture) |
 | `localnet` | Node configuration and start scripts: `start.ps1` (Regtest), `testnet.ps1` (the public testnet), `services.ps1`, `demo.ps1` |
+
+## License
+
+The code is licensed under the [Apache License 2.0](LICENSE). The fonts in `crates/cli/console/fonts/` (Manrope,
+IBM Plex Mono, Instrument Serif) are under the SIL Open Font License 1.1; their licence files are beside them.

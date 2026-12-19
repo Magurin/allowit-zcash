@@ -1,10 +1,10 @@
-﻿[workspace]
+[workspace]
 resolver = "3"
 members = ["crates/rail", "crates/policy", "crates/host", "crates/cli", "crates/seller", "crates/shielded", "crates/venue"]
 
 [workspace.package]
 edition = "2024"
-license = "MIT"
+license = "Apache-2.0"
 rust-version = "1.91"
 
 # Orchard proving and FROST arithmetic are unusably slow unoptimized: the heavy crypto crates build
