@@ -36,6 +36,19 @@ fn int(v: &Value) -> Option<i64> {
         .or_else(|| v.as_u64().and_then(|u| i64::try_from(u).ok()))
 }
 
+const MAX_MONEY: i64 = units::MAX_MONEY as i64;
+
+/// A coin's value as the node states it, if it is one Zcash allows (0 to MAX_MONEY): a node that
+/// answers anything else is not believed.
+fn amount(v: &Value) -> Option<i64> {
+    int(v).filter(|z| (0..=MAX_MONEY).contains(z))
+}
+
+/// A pool's value balance, if within ±MAX_MONEY.
+fn balance(v: &Value) -> Option<i64> {
+    int(v).filter(|z| (-MAX_MONEY..=MAX_MONEY).contains(z))
+}
+
 /// The address a scriptPubKey pays: from its hex when it is a standard script, else the node's
 /// own `addresses` (or `address`).
 fn address_of(spk: &Value, net: &Network) -> Option<String> {
@@ -58,7 +71,7 @@ fn outputs(tx: &Value, net: &Network) -> Vec<Out> {
                 .map(|(i, o)| Out {
                     n: o["n"].as_u64().unwrap_or(i as u64),
                     address: address_of(&o["scriptPubKey"], net),
-                    value_zat: int(&o["valueZat"]),
+                    value_zat: amount(&o["valueZat"]),
                     script_hex: o["scriptPubKey"]["hex"]
                         .as_str()
                         .unwrap_or_default()
@@ -82,7 +95,7 @@ fn inputs(
     };
     let mut out = Vec::new();
     for i in vin.iter().filter(|i| i.get("coinbase").is_none()) {
-        let mut value = int(&i["valueSat"]).or_else(|| int(&i["valueZat"]));
+        let mut value = amount(&i["valueSat"]).or_else(|| amount(&i["valueZat"]));
         let mut address = i["address"].as_str().map(str::to_string);
         if (value.is_none() || address.is_none())
             && let (Some(txid), Some(n)) = (i["txid"].as_str(), i["vout"].as_u64())
@@ -143,28 +156,46 @@ pub fn view(
     let outs = outputs(tx, net);
     let (n_in, ins) = inputs(tx, net, prev);
     let actions = tx["orchard"]["actions"].as_array().map_or(0, Vec::len);
-    let orchard_vb = int(&tx["orchard"]["valueBalanceZat"]).unwrap_or(0);
-    let sapling_vb = int(&tx["valueBalanceZat"]).unwrap_or(0);
+    let orchard_vb = balance(&tx["orchard"]["valueBalanceZat"]);
+    let sapling_vb = balance(&tx["valueBalanceZat"]);
     let sapling_spends = tx["vShieldedSpend"].as_array().map_or(0, Vec::len);
     let sapling_outputs = tx["vShieldedOutput"].as_array().map_or(0, Vec::len);
-    let in_total: Option<i64> = ins.iter().map(|i| i.value_zat).sum();
-    let out_total: Option<i64> = outs.iter().map(|o| o.value_zat).sum();
+    // Sums in i128: every term is within ±MAX_MONEY, so none of them can overflow.
+    let in_total: Option<i128> = ins.iter().map(|i| i.value_zat.map(i128::from)).sum();
+    let out_total: Option<i128> = outs.iter().map(|o| o.value_zat.map(i128::from)).sum();
     // ZIP 225: the fee is what the transparent inputs and the shielded pools release, less what
-    // the transparent outputs take.
-    let fee = match (in_total, out_total) {
-        (Some(i), Some(o)) => Some(i - o + orchard_vb + sapling_vb),
+    // the transparent outputs take. A pool the node does not describe releases nothing; a value it
+    // states out of range leaves the fee unknown.
+    let pool = |v: &Value, b: Option<i64>| match (v.is_null(), b) {
+        (true, _) => Some(0),
+        (false, b) => b.map(i128::from),
+    };
+    let fee = match (
+        in_total,
+        out_total,
+        pool(&tx["orchard"]["valueBalanceZat"], orchard_vb),
+        pool(&tx["valueBalanceZat"], sapling_vb),
+    ) {
+        (Some(i), Some(o), Some(ob), Some(sb)) => i64::try_from(i - o + ob + sb)
+            .ok()
+            .filter(|f| (0..=MAX_MONEY).contains(f)),
         _ => None,
     };
+    let orchard_vb = orchard_vb.unwrap_or(0);
+    let sapling_vb = sapling_vb.unwrap_or(0);
     let binding_hex = hex::encode(request_data_script(e.request_id));
     let binding = outs.iter().any(|o| o.script_hex == binding_hex);
     let op_returns = outs
         .iter()
         .filter(|o| o.script_hex.starts_with("6a"))
         .count();
-    let recipient = outs.iter().find(|o| o.address.as_deref() == Some(e.to));
+    // The host pays the address as decoded, which ignores surrounding whitespace.
+    let to = e.to.trim();
+    let wallet = e.wallet.trim();
+    let recipient = outs.iter().find(|o| o.address.as_deref() == Some(to));
     let change = outs
         .iter()
-        .find(|o| o.address.as_deref() == Some(e.wallet) && e.wallet != e.to);
+        .find(|o| o.address.as_deref() == Some(wallet) && wallet != to);
     let shielded = actions > 0 || sapling_spends > 0 || sapling_outputs > 0;
 
     v["transparent_inputs"] = json!(n_in);
@@ -189,9 +220,9 @@ pub fn view(
                     "binding"
                 } else if o.script_hex.starts_with("6a") {
                     "data"
-                } else if o.address.as_deref() == Some(e.to) {
+                } else if o.address.as_deref() == Some(to) {
                     "recipient"
-                } else if o.address.as_deref() == Some(e.wallet) {
+                } else if o.address.as_deref() == Some(wallet) {
                     "change"
                 } else {
                     "other"
@@ -258,12 +289,14 @@ pub fn view(
                 "inside the encrypted shielded output",
             ));
         }
+        // Every output is public, and none pays the address the agent asked for: say so rather
+        // than list the recipient as hidden.
         None => rows.push(row(
             "recipient",
             "Recipient",
-            false,
-            None,
-            "no output pays the requested address",
+            true,
+            Some("not among the outputs".into()),
+            "the transparent outputs are public; none pays the requested address",
         )),
     }
     match change {
@@ -297,7 +330,7 @@ pub fn view(
             "Request binding",
             true,
             Some(format!(
-                "OP_RETURN AZC1 ‖ SHA-256(request id) = {binding_hex}"
+                "OP_RETURN AZC1 ‖ SHA-256(request id), script {binding_hex}"
             )),
             "a data output: whoever knows the request id can match it",
         )
@@ -319,15 +352,25 @@ pub fn view(
         )
     });
     if shielded {
+        let mut parts = Vec::new();
+        if actions > 0 {
+            parts.push(format!(
+                "{actions} Orchard action(s), value balance {} ZEC",
+                zec(orchard_vb)
+            ));
+        }
+        if sapling_spends > 0 || sapling_outputs > 0 {
+            parts.push(format!(
+                "{sapling_spends} Sapling spend(s) and {sapling_outputs} output(s), value balance {} ZEC",
+                zec(sapling_vb)
+            ));
+        }
         rows.push(row(
             "shielded",
             "Shielded part",
             true,
-            Some(format!(
-                "{actions} Orchard action(s), value balance {} ZEC",
-                zec(orchard_vb)
-            )),
-            "only the number of actions and the net value leaving the pool",
+            Some(parts.join("; ")),
+            "only the number of actions and the net value leaving each pool",
         ));
     }
     v["rows"] = Value::Array(rows);
@@ -344,7 +387,7 @@ mod tests {
     }
 
     /// A Custody Z payment to an Orchard address, in the shape Zebra 8.0.1 answered on Regtest
-    /// for txid 046ab2cf… (docs/scenarios/2026-12-20-regtest-custody-z.md): no transparent input
+    /// for txid 046ab2cf… (a Custody Z scenario run of 2026-12-18): no transparent input
     /// or output, two Orchard actions, 10 000 zat leaving the pool. Only the fee and the number
     /// of actions are public.
     #[test]
@@ -427,6 +470,62 @@ mod tests {
             (v["state"].as_str(), v["mined"].as_bool()),
             (Some("mempool"), Some(false))
         );
+    }
+
+    /// A node that states impossible values (near i64::MAX) leaves the fee unknown and does not
+    /// panic the host; an output that pays none of the requested addresses is not called hidden.
+    #[test]
+    fn impossible_values_from_the_node_give_no_fee_and_no_panic() {
+        let to = TAddress::P2pkh([9; 20]);
+        let other = TAddress::P2pkh([3; 20]);
+        let spk = |a: &TAddress| hex::encode(a.script_pubkey());
+        let tx = json!({
+            "height": 5, "confirmations": 1,
+            "vin": [
+                { "txid": "aa", "vout": 0, "valueSat": i64::MAX },
+                { "txid": "aa", "vout": 1, "valueSat": i64::MAX },
+            ],
+            "vout": [{ "n": 0, "valueZat": i64::MAX, "scriptPubKey": { "hex": spk(&other) } }],
+            "orchard": { "actions": [], "valueBalanceZat": i64::MIN },
+        });
+        let t = to.encode(&REGTEST);
+        let e = Expect {
+            request_id: "r",
+            txid: Some("bb"),
+            custody: "t",
+            wallet: "t2w",
+            to: &t,
+        };
+        let v = view(&REGTEST, &e, Some(&tx), &mut none);
+        assert_eq!(v["fee_zat"], Value::Null);
+        let recipient = v["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["key"] == "recipient")
+            .unwrap();
+        assert_eq!(recipient["public"], true);
+        assert_eq!(recipient["value"], "not among the outputs");
+    }
+
+    /// The requested address with surrounding whitespace still finds its output.
+    #[test]
+    fn a_padded_recipient_still_matches_its_output() {
+        let to = TAddress::P2pkh([9; 20]);
+        let tx = json!({
+            "vin": [],
+            "vout": [{ "n": 0, "valueZat": 5_000, "scriptPubKey": { "hex": hex::encode(to.script_pubkey()) } }],
+        });
+        let padded = format!("  {} ", to.encode(&REGTEST));
+        let e = Expect {
+            request_id: "r",
+            txid: Some("bb"),
+            custody: "t",
+            wallet: "t2w",
+            to: &padded,
+        };
+        let v = view(&REGTEST, &e, Some(&tx), &mut none);
+        assert_eq!(v["outputs"][0]["role"], "recipient");
     }
 
     /// A transparent input without its value reads the value and address from the spent output.

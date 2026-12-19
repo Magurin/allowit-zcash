@@ -229,9 +229,12 @@ async fn chain_view(
     Path(id): Path<String>,
 ) -> HostResult<Json<Value>> {
     let token = bearer(&headers);
-    Ok(Json(
-        run(e, move |e| e.chain_view(&id, token.as_deref())).await?,
-    ))
+    // The checks run under the engine's lock; the node is read after it is released.
+    let plan = run(e, move |e| e.chain_view_plan(&id, token.as_deref())).await?;
+    let view = tokio::task::spawn_blocking(move || plan.read())
+        .await
+        .map_err(|e| HostError::new(500, "join_error", e.to_string()))??;
+    Ok(Json(view))
 }
 
 /// Custody T: the agent's signatures. Only with the agent's proof of the request.

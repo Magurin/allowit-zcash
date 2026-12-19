@@ -144,6 +144,42 @@ pub struct Faults {
     pub exit_after_retain: bool,
 }
 
+/// What [`Engine::chain_view_plan`] took from the host's records, so the node can be read
+/// without the engine's lock.
+pub struct ChainViewPlan {
+    chain: Arc<dyn Chain>,
+    network: &'static Network,
+    request_id: String,
+    txid: Option<String>,
+    custody: &'static str,
+    wallet: String,
+    to: String,
+}
+
+impl ChainViewPlan {
+    /// Reads the transaction (and the coins it spends) from the node and builds the view.
+    pub fn read(self) -> HostResult<Value> {
+        let tx = match self.txid.as_deref() {
+            Some(txid) => self.chain.tx_verbose(txid)?,
+            None => None,
+        };
+        let chain = self.chain.clone();
+        let mut prev = |txid: &str| chain.tx_verbose(txid).ok().flatten();
+        Ok(chainview::view(
+            self.network,
+            &chainview::Expect {
+                request_id: &self.request_id,
+                txid: self.txid.as_deref(),
+                custody: self.custody,
+                wallet: &self.wallet,
+                to: &self.to,
+            },
+            tx.as_ref(),
+            &mut prev,
+        ))
+    }
+}
+
 pub struct Engine {
     pub cfg: EngineConfig,
     server_key: KeyPair,
@@ -786,6 +822,17 @@ impl Engine {
     /// session of the wallet's owner: no session is 401, another owner's session 403; the agent's
     /// proof does not open it.
     pub fn chain_view(&self, request_id: &str, token: Option<&str>) -> HostResult<Value> {
+        self.chain_view_plan(request_id, token)?.read()
+    }
+
+    /// The checks and the host's side of [`Engine::chain_view`], under the engine's lock; the
+    /// node is read afterwards by [`ChainViewPlan::read`], without the lock, so that a slow node
+    /// does not hold up signing.
+    pub fn chain_view_plan(
+        &self,
+        request_id: &str,
+        token: Option<&str>,
+    ) -> HostResult<ChainViewPlan> {
         let owner = self.session_owner(token)?;
         let op = self
             .store
@@ -809,24 +856,15 @@ impl Engine {
             Custody::T => "t",
             Custody::Z => "z",
         };
-        let tx = match op.txid.as_deref() {
-            Some(txid) => self.chain.tx_verbose(txid)?,
-            None => None,
-        };
-        let chain = self.chain.clone();
-        let mut prev = |txid: &str| chain.tx_verbose(txid).ok().flatten();
-        Ok(chainview::view(
-            self.cfg.network,
-            &chainview::Expect {
-                request_id,
-                txid: op.txid.as_deref(),
-                custody,
-                wallet: &op.wallet,
-                to: &to,
-            },
-            tx.as_ref(),
-            &mut prev,
-        ))
+        Ok(ChainViewPlan {
+            chain: self.chain.clone(),
+            network: self.cfg.network,
+            request_id: request_id.to_string(),
+            txid: op.txid.clone(),
+            custody,
+            wallet: op.wallet.clone(),
+            to,
+        })
     }
 
     /// The balance, the number of coins and a chain error, as the node shows them.
