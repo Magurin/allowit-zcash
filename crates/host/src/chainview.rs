@@ -181,8 +181,11 @@ pub fn view(
             .filter(|f| (0..=MAX_MONEY).contains(f)),
         _ => None,
     };
-    let orchard_vb = orchard_vb.unwrap_or(0);
-    let sapling_vb = sapling_vb.unwrap_or(0);
+    // A pool the node does not describe moves 0; one it describes out of range is unknown.
+    let orchard_vb = pool(&tx["orchard"]["valueBalanceZat"], orchard_vb).map(|z| z as i64);
+    let sapling_vb = pool(&tx["valueBalanceZat"], sapling_vb).map(|z| z as i64);
+    let zec_or_unknown =
+        |z: Option<i64>| z.map_or("unknown".to_string(), |z| format!("{} ZEC", zec(z)));
     let binding_hex = hex::encode(request_data_script(e.request_id));
     let binding = outs.iter().any(|o| o.script_hex == binding_hex);
     let op_returns = outs
@@ -355,14 +358,14 @@ pub fn view(
         let mut parts = Vec::new();
         if actions > 0 {
             parts.push(format!(
-                "{actions} Orchard action(s), value balance {} ZEC",
-                zec(orchard_vb)
+                "{actions} Orchard action(s), value balance {}",
+                zec_or_unknown(orchard_vb)
             ));
         }
         if sapling_spends > 0 || sapling_outputs > 0 {
             parts.push(format!(
-                "{sapling_spends} Sapling spend(s) and {sapling_outputs} output(s), value balance {} ZEC",
-                zec(sapling_vb)
+                "{sapling_spends} Sapling spend(s) and {sapling_outputs} output(s), value balance {}",
+                zec_or_unknown(sapling_vb)
             ));
         }
         rows.push(row(
@@ -498,6 +501,7 @@ mod tests {
         };
         let v = view(&REGTEST, &e, Some(&tx), &mut none);
         assert_eq!(v["fee_zat"], Value::Null);
+        assert_eq!(v["orchard_value_balance_zat"], Value::Null);
         let recipient = v["rows"]
             .as_array()
             .unwrap()
