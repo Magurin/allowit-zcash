@@ -58,7 +58,7 @@ held for the owner. The owner's own key can always take the funds back without t
   ([record of 2026-12-20](docs/scenarios/2026-12-20-regtest-custody-z.md)).
 - A seven-act narrated demo (`localnet/demo.ps1`) ends with "All checks passed"
   ([run of 2026-12-18](docs/demo/run-2026-12-18.md)), and an owner console in the browser (`azc console`).
-- The owner's whole path runs in the console, laid out like the Allowit app: sign in with the owner key on the
+- The owner's whole path runs in the console, laid out like the Allowit app: sign in with your own wallet (a signed message, no seed import) on the
   chosen network (Zcash Testnet, or Regtest locally), then write what the agent may do in plain words ("buy research
   reports about vault risk, at most 0.002 ZEC each and 0.006 a day, only from tm…"). The console turns the text into a
   draft policy with its limits and approved addresses and answers in plain words; the owner refines it in the same
@@ -246,6 +246,8 @@ $seller = (Invoke-RestMethod http://127.0.0.1:8402/catalog)[0].pay_to
 ```
 
 The same path in the browser: start the services, make an owner key (`& $azc keys new owner`) and open the console.
+Sign in by signing the console's message with your own wallet (Zingo, YWallet or `zcash-cli signmessage` on a
+transparent address; `& $azc sign-message --key owner "<message>"` signs like one); no seed import.
 "New policy" takes the owner's words; the agent side is one command on the agent's machine:
 
 ```powershell

@@ -231,6 +231,34 @@ const DURATION_WORDS: &[(&str, u64)] = &[
     ("months", 30 * DAY),
     ("year", 365 * DAY),
     ("years", 365 * DAY),
+    ("fortnight", 14 * DAY),
+    ("fortnights", 14 * DAY),
+];
+/// Numbers in words a lifetime may be counted in: `two weeks`, `ten days`.
+const NUMBER_WORDS: &[&str] = &[
+    "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
+    "twelve",
+];
+/// Words a lifetime follows: `for a week`, `make it last a month`.
+const LIFETIME_WORDS: &[&str] = &["for", "last", "lasts", "lasting", "next", "within"];
+/// Words that end a lifetime at a month's end: `until March`, `end of March`.
+const UNTIL_WORDS: &[&str] = &["until", "till", "til", "through", "thru"];
+/// Words that name the addresses of a policy, for a message that takes them off.
+const ADDRESS_WORDS: &[&str] = &[
+    "seller",
+    "sellers",
+    "vendor",
+    "vendors",
+    "supplier",
+    "suppliers",
+    "recipient",
+    "recipients",
+    "payee",
+    "payees",
+    "address",
+    "addresses",
+    "them",
+    "everyone",
 ];
 /// Words a number of things follows: `3 reports a day` counts reports, it sets no amount.
 const COUNT_PLURALS: &[&str] = &[
@@ -674,6 +702,60 @@ fn funding_before(toks: &[Tok], at: usize) -> bool {
     false
 }
 
+/// A lifetime in words at `at`: `two weeks`, `a month` after `for` or `last`, `a fortnight`.
+/// Not after `per`, `every` or `each`, and `a day` alone is no lifetime (`0.01 a day`).
+fn lifetime_in_words(toks: &[Tok], at: usize) -> Option<u64> {
+    let w = toks[at].low.as_str();
+    let (_, unit) = DURATION_WORDS
+        .iter()
+        .find(|(d, _)| Some(*d) == toks.get(at + 1).map(|t| t.low.as_str()))?;
+    let prev = at.checked_sub(1).map(|k| toks[k].low.as_str());
+    if matches!(prev, Some("per" | "every" | "each")) {
+        return None;
+    }
+    let n = match NUMBER_WORDS.iter().position(|n| *n == w) {
+        Some(k) => k as u64 + 1,
+        None if matches!(w, "a" | "an") && prev.is_some_and(|p| LIFETIME_WORDS.contains(&p)) => 1,
+        None => return None,
+    };
+    Some(n * unit)
+}
+
+/// The end of the month named alone at `at` after `end of` or `until`: `until March`, `end of
+/// March` (this year's, or next year's once passed).
+fn month_end_at(toks: &[Tok], at: usize, now: u64) -> Option<u64> {
+    let m = month_of(&toks[at].low)?;
+    let word = |k: usize| {
+        at.checked_sub(k)
+            .map(|k| toks[k].low.as_str())
+            .unwrap_or_default()
+    };
+    let end_of = word(1) == "of" && word(2) == "end";
+    if !end_of && !UNTIL_WORDS.contains(&word(1)) {
+        return None;
+    }
+    let (this_year, _, _) = civil_from_days((now / DAY) as i64);
+    let end = |y: i64| {
+        let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+        days_from_civil(ny, nm, 1) as u64 * DAY
+    };
+    Some(match end(this_year) {
+        t if t > now => t,
+        _ => end(this_year + 1),
+    })
+}
+
+/// Whether the owner's `text` takes addresses off: a removing word with an address or a word for
+/// the addresses (`remove the seller`, `drop tm...`).
+pub fn takes_addresses_off(text: &str) -> bool {
+    let toks = tokenize(text);
+    let removing = toks.iter().any(|t| REMOVE_WORDS.contains(&t.low.as_str()));
+    let names = toks
+        .iter()
+        .any(|t| ADDRESS_WORDS.contains(&t.low.as_str()) || is_address(&t.raw));
+    removing && names
+}
+
 fn read(text: &str, now: u64) -> Said {
     let toks = tokenize(text);
     let low = text.to_lowercase();
@@ -723,6 +805,16 @@ fn read(text: &str, now: u64) -> Said {
         if let Some((at, used)) = date_at(&toks, i, now) {
             said.set_expiry(at, now);
             i += used;
+            continue;
+        }
+        if let Some(at) = month_end_at(&toks, i, now) {
+            said.expiry = Some(at);
+            i += 1;
+            continue;
+        }
+        if let Some(span) = lifetime_in_words(&toks, i) {
+            said.expiry = Some(now + span);
+            i += 2;
             continue;
         }
         if (t.low == "about" || t.low == "on" || t.low == "regarding") && said.topic.is_none() {
@@ -1586,8 +1678,11 @@ pub fn address_for(policy: &str, a: &str) -> bool {
 }
 
 /// The draft a drafting model's full `v` makes for `policy`, as the next revision of `previous`
-/// when given: unsaid values take the policy's defaults with a note, as the reader's drafts do.
-/// The reply is the model's; the conversation keeps the owner's `text`.
+/// when given. A follow-up on a draft of the same policy keeps the draft's value for whatever
+/// `v` leaves out (null), with the draft's note about it; otherwise unsaid values take the
+/// policy's defaults with a note, as the reader's drafts do. An empty address list keeps the
+/// draft's addresses unless the owner's `text` takes them off. The reply is the model's; the
+/// conversation keeps the owner's `text`.
 pub fn draft_from_values(
     policy: &str,
     v: &Values,
@@ -1596,12 +1691,26 @@ pub fn draft_from_values(
     previous: Option<&Draft>,
     now: u64,
 ) -> Draft {
-    let mut params = default_params(policy, now);
-    // A signed draft keeps the rules it starts from for what the values leave out.
-    if let Some(p) = previous.filter(|p| p.policy_id == policy && p.wallet.is_some()) {
-        params = p.params.clone();
-    }
-    let mut notes = Vec::new();
+    let follow = previous.filter(|p| p.policy_id == policy);
+    let mut params = follow.map_or_else(|| default_params(policy, now), |p| p.params.clone());
+    let topic = v.topic.as_deref().map(str::trim).filter(|t| !t.is_empty());
+    // The draft's notes about what this answer leaves unsaid still hold.
+    let mut notes: Vec<String> = follow
+        .map(|p| {
+            p.notes
+                .iter()
+                .filter(|n| {
+                    (n.starts_with(NOTE_PER) && v.per.is_none())
+                        || (n.starts_with(NOTE_DAILY) && v.daily.is_none())
+                        || (n.starts_with(NOTE_TOTAL) && v.total.is_none())
+                        || (n.starts_with(NOTE_TOPIC) && topic.is_none())
+                        || (n.starts_with(NOTE_EXPIRY) && v.expires_in_days.is_none())
+                })
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    let first = follow.is_none();
     let (per_k, daily_k, total_k, dest_k) = keys_of(policy);
     if let Some(z) = v.per {
         params.insert(per_k.into(), json!(z));
@@ -1614,6 +1723,7 @@ pub fn draft_from_values(
     }
     if let Some(k) = daily_k
         && v.daily.is_none()
+        && first
     {
         let floor = v.per.unwrap_or_default();
         if int(&params, k) < floor {
@@ -1624,7 +1734,7 @@ pub fn draft_from_values(
         }
         notes.push(format!("{NOTE_DAILY}: set to {}.", zec(int(&params, k))));
     }
-    if v.total.is_none() {
+    if v.total.is_none() && first {
         let floor = daily_k
             .map(|k| int(&params, k))
             .unwrap_or_default()
@@ -1637,7 +1747,7 @@ pub fn draft_from_values(
             zec(int(&params, total_k))
         ));
     }
-    if v.per.is_none() {
+    if v.per.is_none() && first {
         let cap = daily_k
             .map(|k| int(&params, k))
             .unwrap_or(u64::MAX)
@@ -1680,6 +1790,9 @@ pub fn draft_from_values(
     for a in &v.addresses {
         push_new(&mut addrs, a);
     }
+    if addrs.is_empty() && !first && !takes_addresses_off(text) {
+        addrs = list(&params, dest_k);
+    }
     params.insert(dest_k.into(), json!(addrs));
     if addrs.is_empty() {
         notes.push(match policy {
@@ -1695,7 +1808,7 @@ pub fn draft_from_values(
         });
     }
     if policy == "reports" {
-        match v.topic.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        match topic {
             Some(t) => {
                 params.insert(
                     "question".into(),
@@ -1703,9 +1816,10 @@ pub fn draft_from_values(
                 );
                 params.insert("topic".into(), json!(t));
             }
-            None => notes.push(format!(
+            None if first => notes.push(format!(
                 "{NOTE_TOPIC}: the agent may buy reports on any subject the seller lists."
             )),
+            None => {}
         }
     }
     if params.contains_key("expires_at") {
@@ -1713,10 +1827,11 @@ pub fn draft_from_values(
             Some(n) => {
                 params.insert("expires_at".into(), json!(now + n * DAY));
             }
-            None => notes.push(format!(
+            None if first => notes.push(format!(
                 "{NOTE_EXPIRY}: the permission ends on {}.",
                 date(int(&params, "expires_at"))
             )),
+            None => {}
         }
     }
     let stamp = rfc3339(now);
@@ -2478,6 +2593,50 @@ mod tests {
         assert_eq!(d4.params["payment_limit"], 200_000);
         assert_eq!(d4.params["daily_spending_limit"], 2_000_000);
         assert!(d4.notes.iter().any(|n| n == "Switched to swaps."));
+    }
+
+    /// A lifetime or a limit alone changes an existing draft and keeps the rest.
+    #[test]
+    fn a_lifetime_or_a_limit_alone_changes_a_draft() {
+        let d = draft(
+            &format!(
+                "Buy research reports about vault risk from {SELLER}, at most 0.002 per report, \
+                 0.006 a day and 0.05 in total"
+            ),
+            None,
+            NOW,
+        );
+        assert_eq!(d.policy_id, "reports");
+        // 2027-04-01T00:00:00Z: the end of March.
+        let april = 1_806_537_600;
+        for (text, expires) in [
+            ("Make it last two weeks", NOW + 60 + 14 * DAY),
+            ("make it last a month", NOW + 60 + 30 * DAY),
+            ("for 14 days", NOW + 60 + 14 * DAY),
+            ("for a fortnight", NOW + 60 + 14 * DAY),
+            ("until end of March", april),
+            ("until March", april),
+        ] {
+            let d2 = draft(text, Some(&d), NOW + 60);
+            assert_eq!(d2.params["expires_at"], json!(expires), "{text}");
+            for k in [
+                "report_limit",
+                "daily_spending_limit",
+                "lifetime_spending_limit",
+                "evidence_sellers",
+                "topic",
+            ] {
+                assert_eq!(d2.params[k], d.params[k], "{text}: {k}");
+            }
+        }
+        let d2 = draft("total 0.01", Some(&d), NOW + 60);
+        assert_eq!(d2.params["lifetime_spending_limit"], 1_000_000);
+        assert_eq!(d2.params["report_limit"], d.params["report_limit"]);
+        assert_eq!(d2.params["expires_at"], d.params["expires_at"]);
+        // A limit a day is no lifetime.
+        let d3 = draft("0.01 a day", Some(&d), NOW + 60);
+        assert_eq!(d3.params["daily_spending_limit"], 1_000_000);
+        assert_eq!(d3.params["expires_at"], d.params["expires_at"]);
     }
 
     /// Each address is added or taken off by its own phrase, whole words only.

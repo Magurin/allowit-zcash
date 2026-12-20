@@ -23,7 +23,7 @@ use anyhow::{Context, Result, anyhow};
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::{Path, Request, State},
+    extract::{DefaultBodyLimit, Path, Request, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
@@ -34,6 +34,7 @@ use serde_json::{Map, Value, json};
 
 use crate::drafts::{self, Draft, DraftStore, draft_from_text};
 use crate::gemini;
+use crate::signin::{self, SignIn, SignInError};
 use crate::{
     AgentShareTo, ChosenPolicy, HostClient, HostRefusal, Keystore, PolicyChanged, answer,
     change_config, create_wallet_with_params, create_z_wallet_with_params, fund, fund_shielded,
@@ -285,6 +286,9 @@ struct App {
     session: Mutex<Option<HostClient>>,
     /// The owner's policy drafts, kept in `drafts.json` in the key store.
     drafts: Mutex<DraftStore>,
+    /// The service sign-in: challenges and the sessions of owners who signed one with their
+    /// own wallet.
+    signin: Mutex<SignIn>,
     /// The model that drafts the policy from the owner's words (Gemini), when the environment
     /// names a key.
     model: Option<Arc<dyn gemini::Model>>,
@@ -388,6 +392,16 @@ fn router(app: Shared) -> Router {
         .route("/fonts/{name}", get(font))
         .route("/api/{*path}", get(proxy))
         .route("/owner", get(owner_info))
+        .route(
+            "/owner/signin/challenge",
+            post(signin_challenge).layer(DefaultBodyLimit::max(SIGNIN_BODY_LIMIT)),
+        )
+        .route(
+            "/owner/signin/verify",
+            post(signin_verify).layer(DefaultBodyLimit::max(SIGNIN_BODY_LIMIT)),
+        )
+        .route("/owner/signout", post(signout))
+        .route("/owner/session", get(owner_session_info))
         .route("/owner/setup", get(setup))
         .route("/owner/agents", post(new_agent))
         .route("/owner/wallets", post(new_wallet))
@@ -413,7 +427,11 @@ fn router(app: Shared) -> Router {
 }
 
 async fn guard(State(app): State<Shared>, req: Request, next: Next) -> Response {
-    let mut resp = match app.guard.check(req.method(), req.headers()) {
+    let checked = app
+        .guard
+        .check(req.method(), req.headers())
+        .and_then(|()| require_session(&app, req.uri().path(), req.headers()));
+    let mut resp = match checked {
         Ok(()) => next.run(req).await,
         Err(e) => e.into_response(),
     };
@@ -426,6 +444,118 @@ async fn guard(State(app): State<Shared>, req: Request, next: Next) -> Response 
         HeaderValue::from_static("nosniff"),
     );
     resp
+}
+
+/// The header that carries the sign-in session token.
+pub const SESSION_HEADER: &str = "x-allowit-session";
+const SIGNIN_BODY_LIMIT: usize = 2_048;
+
+/// Whether `path` needs a signed-in owner: every `/owner/…` route but the sign-in itself, and
+/// the owner-only reads of `/api/…`. The page, the landing, the fonts and `/pair/{code}` stay
+/// open.
+fn needs_session(path: &str) -> bool {
+    if path == "/owner/signin/challenge" || path == "/owner/signin/verify" {
+        return false;
+    }
+    if path == "/owner" || path.starts_with("/owner/") {
+        return true;
+    }
+    path.strip_prefix("/api").is_some_and(owner_only)
+}
+
+fn session_token(headers: &HeaderMap) -> Option<&str> {
+    headers.get(SESSION_HEADER).and_then(|v| v.to_str().ok())
+}
+
+/// The address signed in with the request's token, if any.
+fn signed_in(app: &App, headers: &HeaderMap) -> Option<String> {
+    let token = session_token(headers)?;
+    app.signin
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .session(token, signin::now_secs())
+}
+
+fn require_session(app: &App, path: &str, headers: &HeaderMap) -> Result<(), ConsoleError> {
+    if !needs_session(path) || signed_in(app, headers).is_some() {
+        return Ok(());
+    }
+    Err(ConsoleError::new(
+        401,
+        "signin_required",
+        "sign in with your wallet first: sign the console's message with your Zcash address",
+    ))
+}
+
+/// A sign-in challenge: the message the owner signs in their wallet.
+async fn signin_challenge(State(app): State<Shared>) -> Result<Json<Value>, ConsoleError> {
+    let host = app.host.clone();
+    let net = blocking(move || host.network()).await?;
+    let console = app.guard.hosts.first().cloned().unwrap_or_default();
+    let c = app
+        .signin
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .challenge(net.alias, &console, signin::now_secs());
+    // The message as a QR code, for a wallet on a phone; the same encoder as the ZIP-321 code.
+    let qr = zip321::qr(&c.message).ok();
+    Ok(Json(json!({
+        "id": c.id,
+        "message": c.message,
+        "expires_at": signin::rfc3339(c.expires_at),
+        "qr": qr,
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VerifyBody {
+    id: String,
+    address: String,
+    signature: String,
+}
+
+/// Checks the owner's signature of a challenge and opens a session for the address.
+async fn signin_verify(State(app): State<Shared>, b: Bytes) -> Result<Json<Value>, ConsoleError> {
+    let v: VerifyBody = body(&b)?;
+    let host = app.host.clone();
+    let net = blocking(move || host.network()).await?;
+    let address = v.address.trim().to_string();
+    let r = app
+        .signin
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .verify(net, &v.id, &address, &v.signature, signin::now_secs());
+    match r {
+        Ok(token) => Ok(Json(json!({ "token": token, "address": address }))),
+        Err(SignInError::NoChallenge) => Err(ConsoleError::new(
+            404,
+            "no_challenge",
+            "this sign-in message is unknown, expired or already used; ask for a new one",
+        )),
+        Err(SignInError::Verify(e)) => Err(ConsoleError::new(400, e.code(), e.message())),
+    }
+}
+
+/// The signed-in address.
+async fn owner_session_info(
+    State(app): State<Shared>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ConsoleError> {
+    let address = signed_in(&app, &headers)
+        .ok_or_else(|| ConsoleError::new(401, "signin_required", "sign in with your wallet"))?;
+    Ok(Json(json!({ "address": address })))
+}
+
+/// Ends the session of the request's token.
+async fn signout(State(app): State<Shared>, headers: HeaderMap) -> Json<Value> {
+    if let Some(t) = session_token(&headers) {
+        app.signin
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .sign_out(t);
+    }
+    Json(json!({ "signed_out": true }))
 }
 
 async fn page() -> Response {
@@ -1693,6 +1823,7 @@ pub async fn serve(
         owner_lock: Mutex::new(()),
         session: Mutex::new(None),
         drafts: Mutex::new(drafts),
+        signin: Mutex::new(SignIn::default()),
         model: gemini::from_env(),
     });
     if let Some(m) = &app.model {
@@ -1723,6 +1854,9 @@ mod tests {
         }
         h
     }
+
+    const TEST_TOKEN: &str = "00112233445566778899aabbccddeeff";
+    const TEST_ADDRESS: &str = "tmTestOwnerAddress";
 
     fn guard_v4() -> Guard {
         Guard::for_addr("127.0.0.1:8403".parse().unwrap())
@@ -1929,6 +2063,7 @@ mod tests {
             guard: guard_v4(),
             owner_lock: Mutex::new(()),
             session: Mutex::new(None),
+            signin: Mutex::new(SignIn::with_session(TEST_TOKEN, TEST_ADDRESS)),
             drafts: Mutex::new(
                 DraftStore::load(
                     &std::env::temp_dir()
@@ -1953,11 +2088,169 @@ mod tests {
         (status, headers, v)
     }
 
+    /// A request of the signed-in owner (the test apps hold a session for `TEST_TOKEN`).
     fn req(method: &str, uri: &str) -> axum::http::request::Builder {
+        bare(method, uri).header(SESSION_HEADER, TEST_TOKEN)
+    }
+
+    /// A request without a sign-in session.
+    fn bare(method: &str, uri: &str) -> axum::http::request::Builder {
         axum::http::Request::builder()
             .method(method)
             .uri(uri)
             .header(header::HOST, "127.0.0.1:8403")
+    }
+
+    fn bare_json(uri: &str, body: &str) -> axum::http::Request<Body> {
+        bare("POST", uri)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    }
+
+    /// A host that answers `/info` with the testnet only.
+    async fn testnet_host() -> String {
+        let host = Router::new().route(
+            "/info",
+            axum::routing::get(|| async {
+                Json(json!({ "network": { "id": network::TESTNET.id } }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, host).await.unwrap() });
+        url
+    }
+
+    #[tokio::test]
+    async fn the_owner_signs_in_with_their_wallet() {
+        let url = testnet_host().await;
+        let (app, _) = test_app();
+        let app = Arc::new(App {
+            host: HostClient::new(&url),
+            keys: app.keys.clone(),
+            rpc: app.rpc.clone(),
+            owner: app.owner.clone(),
+            guard: guard_v4(),
+            owner_lock: Mutex::new(()),
+            session: Mutex::new(None),
+            signin: Mutex::new(SignIn::default()),
+            drafts: Mutex::new(
+                DraftStore::load(
+                    &std::env::temp_dir()
+                        .join(format!("azc-console-signin-{}", crate::new_request_id())),
+                )
+                .unwrap(),
+            ),
+            model: None,
+        });
+        let wallet = KeyPair::generate();
+        let address = p2pkh(&network::TESTNET, &wallet.public());
+
+        // Owner routes and owner-only reads need a session; the pairing route does not.
+        for path in [
+            "/owner/drafts",
+            "/owner/setup",
+            "/owner/session",
+            "/api/held",
+        ] {
+            let (s, _, v) = send(&app, bare("GET", path).body(Body::empty()).unwrap()).await;
+            assert_eq!(s, StatusCode::UNAUTHORIZED, "{path}");
+            assert_eq!(v["error"], "signin_required", "{path}");
+        }
+        let (s, _, v) = send(&app, bare_json("/owner/drafts", r#"{"text":"x"}"#)).await;
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (StatusCode::UNAUTHORIZED, Some("signin_required"))
+        );
+        let (s, _, v) = send(&app, bare_json("/pair/00ff", "{}")).await;
+        assert_ne!(v["error"], "signin_required", "{s} {v}");
+        let (s, _, _) = send(&app, bare("GET", "/app").body(Body::empty()).unwrap()).await;
+        assert_eq!(s, StatusCode::OK);
+
+        let (s, _, c) = send(&app, bare_json("/owner/signin/challenge", "{}")).await;
+        assert_eq!(s, StatusCode::OK, "{c}");
+        let message = c["message"].as_str().unwrap().to_string();
+        assert!(
+            message.starts_with(
+                "Sign in to Allowit on Zcash testnet\nConsole: 127.0.0.1:8403\nNonce: "
+            )
+        );
+        let id = c["id"].as_str().unwrap().to_string();
+        let verify = |address: &str, sig: &str| {
+            bare_json(
+                "/owner/signin/verify",
+                &json!({ "id": id, "address": address, "signature": sig }).to_string(),
+            )
+        };
+
+        // Another key's signature, a wrong network, a malformed address.
+        let theirs = signin::sign_message(&KeyPair::generate(), &message).unwrap();
+        let (s, _, v) = send(&app, verify(&address, &theirs)).await;
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (StatusCode::BAD_REQUEST, Some("bad_signature"))
+        );
+        let mine = signin::sign_message(&wallet, &message).unwrap();
+        let mut mainnet = network::TESTNET.clone();
+        mainnet.p2pkh_prefix = [0x1c, 0xb8];
+        let (s, _, v) = send(&app, verify(&p2pkh(&mainnet, &wallet.public()), &mine)).await;
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (StatusCode::BAD_REQUEST, Some("wrong_network"))
+        );
+        let (s, _, v) = send(&app, verify("tmNope", &mine)).await;
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (StatusCode::BAD_REQUEST, Some("bad_address"))
+        );
+        let (s, _, v) = send(
+            &app,
+            bare_json(
+                "/owner/signin/verify",
+                &json!({ "id": id, "address": address, "signature": mine, "extra": 1 }).to_string(),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+
+        let (s, _, v) = send(&app, verify(&address, &mine)).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(v["address"], address.as_str());
+        let token = v["token"].as_str().unwrap().to_string();
+        assert_eq!(token.len(), 32);
+
+        // The challenge is spent.
+        let (s, _, v) = send(&app, verify(&address, &mine)).await;
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (StatusCode::NOT_FOUND, Some("no_challenge"))
+        );
+
+        let with = |path: &str| {
+            bare("GET", path)
+                .header(SESSION_HEADER, token.as_str())
+                .body(Body::empty())
+                .unwrap()
+        };
+        let (s, _, v) = send(&app, with("/owner/session")).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(v["address"], address.as_str());
+        let (s, _, v) = send(&app, with("/owner/drafts")).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+
+        let (s, _, _) = send(
+            &app,
+            bare("POST", "/owner/signout")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(SESSION_HEADER, token.as_str())
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK);
+        let (s, _, _) = send(&app, with("/owner/drafts")).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]
@@ -2119,6 +2412,7 @@ mod tests {
             guard: guard_v4(),
             owner_lock: Mutex::new(()),
             session: Mutex::new(None),
+            signin: Mutex::new(SignIn::with_session(TEST_TOKEN, TEST_ADDRESS)),
             drafts: Mutex::new(drafts),
             model: None,
         });
@@ -2701,6 +2995,7 @@ mod tests {
             guard: guard_v4(),
             owner_lock: Mutex::new(()),
             session: Mutex::new(None),
+            signin: Mutex::new(SignIn::with_session(TEST_TOKEN, TEST_ADDRESS)),
             drafts: Mutex::new(DraftStore::load(&keys.dir).unwrap()),
             model: None,
         });
@@ -3277,6 +3572,7 @@ mod tests {
             guard: guard_v4(),
             owner_lock: Mutex::new(()),
             session: Mutex::new(None),
+            signin: Mutex::new(SignIn::with_session(TEST_TOKEN, TEST_ADDRESS)),
             drafts: Mutex::new(DraftStore::load(&keys.dir).unwrap()),
             model: None,
         });

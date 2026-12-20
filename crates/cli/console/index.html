@@ -501,6 +501,13 @@
   .auth-wallet:disabled:not(.is-waiting) { opacity: 0.45; cursor: default; }
   .auth-status { margin-top: 12px; font-size: 13px; line-height: 1.45; }
   .auth-status:empty { margin-top: 0; }
+  .auth-wallets .field { display: grid; gap: 6px; }
+  .auth-wallets .field label { font-size: 14px; font-weight: 600; }
+  .auth-wallets .field input, .auth-wallets .field textarea { width: 100%; font-size: 13px; overflow-wrap: anywhere; }
+  .auth-wallets textarea { resize: vertical; }
+  #si-step2 { display: grid; gap: 10px; }
+  #si-step2[hidden] { display: none; }
+  .si-qr { width: 180px; height: 180px; }
   @media (prefers-reduced-motion: no-preference) {
     .auth-card { animation: auth-in 240ms ease-out; }
     .auth-wallet { transition: border-color 140ms ease, background-color 140ms ease; }
@@ -716,11 +723,25 @@
         <div class="net" data-picker="auth-card"></div>
       </div>
       <div class="auth-wallets">
-        <div class="auth-wallet" id="si-key" aria-live="polite">
-          <span class="auth-wallet-icon" id="si-key-icon"></span>
-          <span class="auth-wallet-name"><span>Owner key</span><span class="mono" id="si-addr">…</span></span>
+        <div class="field">
+          <label for="si-address">1. Your Zcash address</label>
+          <input type="text" id="si-address" class="mono" autocomplete="off" spellcheck="false" placeholder="tm… or t1… (transparent)">
         </div>
-        <button type="button" class="btn btn-primary" id="si-btn" style="width:100%;min-height:48px;font-size:15px" disabled>Sign in</button>
+        <button type="button" class="btn" id="si-get">Get the message to sign</button>
+        <div id="si-step2" hidden>
+          <div class="field">
+            <label for="si-message">2. Sign this message in your wallet</label>
+            <textarea id="si-message" class="mono" rows="4" readonly spellcheck="false"></textarea>
+          </div>
+          <div class="btn-row"><button type="button" class="btn btn-sm" id="si-copy">Copy</button></div>
+          <div class="qr si-qr" id="si-qr" role="img" aria-label="QR code of the message to sign"></div>
+          <div class="field">
+            <label for="si-sig">3. Paste the signature</label>
+            <textarea id="si-sig" class="mono" rows="2" autocomplete="off" spellcheck="false" placeholder="Base64 signature from your wallet"></textarea>
+          </div>
+          <button type="button" class="btn btn-primary" id="si-btn" style="width:100%;min-height:48px;font-size:15px" disabled>Sign in</button>
+        </div>
+        <p class="auth-network-hint" id="si-help">Sign it with a wallet that signs a message with a transparent address, such as zcash-cli signmessage or azc sign-message. No seed or key leaves your wallet.</p>
       </div>
       <p class="auth-status field-error" id="si-err" role="alert"></p>
     </section>
@@ -939,18 +960,22 @@ function refusal(j, r) {
   e.status = r.status;
   return e;
 }
+// A 401 from the console means the session ended (expired, or the console restarted): back to sign-in.
+function checkSession(j, r) {
+  if (r.status === 401 && j && j.error === "signin_required" && S.signedIn) signOut();
+}
 async function getJson(url) {
-  const r = await fetch(url, { cache: "no-store" });
+  const r = await fetch(url, { cache: "no-store", headers: sessionHeaders() });
   const j = await r.json().catch(() => null);
-  if (!r.ok) throw refusal(j, r);
+  if (!r.ok) { checkSession(j, r); throw refusal(j, r); }
   return j;
 }
 const apiGet = (path) => getJson("/api" + path);
 const ownerGet = (path) => getJson(path);
 async function ownerPost(path, body) {
-  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}), cache: "no-store" });
+  const r = await fetch(path, { method: "POST", headers: Object.assign({ "Content-Type": "application/json" }, sessionHeaders()), body: JSON.stringify(body || {}), cache: "no-store" });
   const j = await r.json().catch(() => null);
-  if (!r.ok) throw refusal(j, r);
+  if (!r.ok) { checkSession(j, r); throw refusal(j, r); }
   return j;
 }
 
@@ -1059,9 +1084,13 @@ const S = {
   walletsAt: 0,                          // when the wallets list was last read
 };
 
-const SIGNED_KEY = "allowit-console-signed-in";
-function keptSignIn() { try { return localStorage.getItem(SIGNED_KEY) || ""; } catch (e) { return ""; } }
-function keepSignIn(v) { try { if (v) localStorage.setItem(SIGNED_KEY, v); else localStorage.removeItem(SIGNED_KEY); } catch (e) { /* not kept */ } }
+// The sign-in session: a token the console minted after the owner signed its message with their own wallet.
+const SESSION_KEY = "allowit-console-session";
+function keptSession() { try { const v = JSON.parse(sessionStorage.getItem(SESSION_KEY) || "null"); return v && v.token && v.address ? v : null; } catch (e) { return null; } }
+function keepSession(v) { try { if (v) sessionStorage.setItem(SESSION_KEY, JSON.stringify(v)); else sessionStorage.removeItem(SESSION_KEY); } catch (e) { /* not kept */ } }
+function sessionHeaders() { const v = keptSession(); return v ? { "x-allowit-session": v.token } : {}; }
+// The address the owner signed in with: the default destination of a withdrawal or a close.
+function myAddress() { const v = keptSession(); return v ? v.address : ""; }
 
 // The amount last typed in a wallet's Funding field, kept in this browser to fill the field again.
 function keptAmount(addr) { try { return localStorage.getItem("allowit-console-funding:" + addr) || ""; } catch (e) { return ""; } }
@@ -1278,9 +1307,9 @@ async function refresh() {
   busy = true;
   try {
     const tasks = [];
-    if (!S.owner || !S.owner.address) tasks.push(ownerGet("/owner").then((v) => { S.owner = v; }));
+    if (S.signedIn && (!S.owner || !S.owner.address)) tasks.push(ownerGet("/owner").then((v) => { S.owner = v; }));
     if (!S.info) tasks.push(apiGet("/info").then((v) => { S.info = v; }));
-    if (!S.setup || (S.signedIn && S.sel && S.sel.startsWith("d:"))) tasks.push(loadSetup());
+    if (S.signedIn && (!S.setup || (S.sel && S.sel.startsWith("d:")))) tasks.push(loadSetup());
     if (S.signedIn) {
       tasks.push(apiGet("/health").then((v) => { S.health = v; }));
       tasks.push(apiGet("/wallets").then((v) => { S.wallets = v || []; S.walletsAt = Date.now(); }));
@@ -1296,8 +1325,6 @@ async function refresh() {
       const need = items().filter((i) => i.addr && S.balances[i.addr] === undefined).slice(0, 8);
       await Promise.allSettled(need.map((i) => apiGet("/wallets/" + enc(i.addr)).then((w) => { S.balances[i.addr] = balanceFrom(w); }, () => { S.balances[i.addr] = null; })));
     }
-    // A signed-in key that is not this console's owner key is signed out.
-    if (S.signedIn && S.owner && S.owner.public_key && keptSignIn() !== S.owner.public_key) signOut();
     const it = S.signedIn ? selected() : null;
     // A draft from before pairing gets its pairing code when it is read on its own.
     const d = it && it.draft;
@@ -1548,33 +1575,67 @@ function render() {
   fillReview();
 }
 
+// Sign-in: 1. the owner's transparent address, 2. the console's message, signed in their own wallet, 3. the signature.
+const SI = { challenge: null, busy: false, error: "" };
 function renderAuth() {
-  const o = S.owner;
-  if (!$("si-key-icon").firstChild) $("si-key-icon").append(icon("key", 16));
-  setText($("si-addr"), o ? (o.address ? shortAddr(o.address) : "Unavailable") : "…");
-  $("si-addr").title = o && o.address ? o.address : "";
-  $("si-btn").disabled = !(o && o.public_key && o.address);
-  setText($("si-err"), o && !o.address ? "The server is not answering right now." : S.hostError && !o ? "Allowit is not answering on this computer." : "");
+  const c = SI.challenge;
+  $("si-step2").hidden = !c;
+  if (c && $("si-message").value !== c.message) {
+    $("si-message").value = c.message;
+    const qr = $("si-qr");
+    if (c.qr) clear(qr, qrSvg(c.qr)); else clear(qr, el("span", { class: "qr-wait", text: "No QR code." }));
+  }
+  $("si-get").disabled = SI.busy || !$("si-address").value.trim();
+  $("si-get").textContent = c ? "Get a new message" : "Get the message to sign";
+  $("si-btn").disabled = SI.busy || !c || !$("si-sig").value.trim() || !$("si-address").value.trim();
+  setText($("si-err"), SI.error || (S.hostError && !S.info ? "Allowit is not answering on this computer." : ""));
 }
-$("si-btn").onclick = () => {
-  if (!S.owner || !S.owner.public_key) return;
-  keepSignIn(S.owner.public_key);
-  S.signedIn = true;
-  render(); refresh();
-  $("main").focus({ preventScroll: true });
+$("si-address").oninput = () => { SI.error = ""; renderAuth(); };
+$("si-sig").oninput = () => { SI.error = ""; renderAuth(); };
+$("si-get").onclick = async () => {
+  SI.busy = true; SI.error = ""; renderAuth();
+  try { SI.challenge = await ownerPost("/owner/signin/challenge", {}); $("si-sig").value = ""; }
+  catch (e) { SI.error = "Could not get a message to sign: " + e.message; }
+  SI.busy = false; renderAuth();
+};
+$("si-copy").onclick = (e) => copyText($("si-message").value, $("si-message"), e.currentTarget);
+const SIGNIN_ERRORS = {
+  bad_signature: "This signature was not made by this address. Sign the exact message with the same address.",
+  bad_address: "Write a transparent address (tm… on the testnet). Shielded addresses cannot sign a message.",
+  wrong_network: "This address is of another network.",
+  no_challenge: "This message expired or was used. Get a new message and sign it.",
+};
+$("si-btn").onclick = async () => {
+  const c = SI.challenge; if (!c) return;
+  const address = $("si-address").value.trim();
+  SI.busy = true; SI.error = ""; renderAuth();
+  try {
+    const v = await ownerPost("/owner/signin/verify", { id: c.id, address, signature: $("si-sig").value.trim() });
+    keepSession({ token: v.token, address: v.address });
+    SI.challenge = null; $("si-sig").value = ""; $("si-message").value = "";
+    S.signedIn = true;
+    render(); refresh();
+    $("main").focus({ preventScroll: true });
+  } catch (e) {
+    SI.error = SIGNIN_ERRORS[e.code] || "Sign-in failed: " + e.message;
+    if (e.code === "no_challenge") SI.challenge = null;
+  }
+  SI.busy = false; renderAuth();
 };
 function signOut() {
-  keepSignIn("");
-  S.signedIn = false; S.sel = null;
+  const v = keptSession();
+  if (v) fetch("/owner/signout", { method: "POST", headers: { "Content-Type": "application/json", "x-allowit-session": v.token }, body: "{}", cache: "no-store" }).catch(() => {});
+  keepSession(null);
+  S.signedIn = false; S.sel = null; S.owner = null; S.setup = null;
   history.replaceState(null, "", "#");
   render();
 }
 $("signout").onclick = signOut;
 
 function renderHeader() {
-  const o = S.owner;
-  setText($("h-addr"), o && o.address ? shortAddr(o.address) : "…");
-  $("h-addr").title = o && o.address ? o.address : "";
+  const a = myAddress();
+  setText($("h-addr"), a ? shortAddr(a) : "…");
+  $("h-addr").title = a;
 }
 
 function navCard(it) {
@@ -2402,7 +2463,7 @@ function buildFunding(it) {
         el("div", { class: "field agent-prompt" }, el("label", { for: "a-prompt", text: "Give your agent this prompt" }), prompt),
         el("div", { class: "btn-row", style: "margin-top:10px" },
           slot("a-copy", "button", { type: "button", class: "btn btn-primary", onclick: (e) => copyText(prompt.value, prompt, e.currentTarget) }, "Copy prompt"),
-          slot("a-profile", "a", { class: "btn btn-sm btn-quiet" }, icon("download", 14), "Wallet profile")),
+          slot("a-profile", "a", { class: "btn btn-sm btn-quiet", onclick: downloadProfile }, icon("download", 14), "Wallet profile")),
         slot("a-share", "div", { class: "share-note", hidden: true }),
         el("details", { class: "details-quiet", style: "margin-top:10px" }, el("summary", { text: "Details" }), el("div", { class: "details-body" }, slot("a-facts", "dl", { class: "facts" })))),
       slot("a-err", "p", { class: "inline-msg err" })),
@@ -2469,6 +2530,19 @@ async function faucet(btn) {
       await refresh();
     } catch (e) { m.className = "inline-msg err"; setText(m, "The faucet did not pay: " + e.message); }
   }, "faucet", w.profile.address);
+}
+// The profile route needs the session header, which a plain link does not send: fetch it and save the file.
+async function downloadProfile(e) {
+  e.preventDefault();
+  const a = e.currentTarget, href = a.getAttribute("href"); if (!href) return;
+  try {
+    const r = await fetch(href, { cache: "no-store", headers: sessionHeaders() });
+    if (!r.ok) { const j = await r.json().catch(() => null); checkSession(j, r); throw refusal(j, r); }
+    const url = URL.createObjectURL(await r.blob());
+    const tmp = el("a", { href: url, download: a.getAttribute("download") || "allowit-zcash.json" });
+    document.body.append(tmp); tmp.click(); tmp.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  } catch (err) { setText(slots["a-err"], "Could not download the profile: " + err.message); }
 }
 function fillAgent(w) {
   const a = S.agent;
@@ -2714,7 +2788,7 @@ async function withdraw(btn) {
   const amount = $("wd-amount").value.trim();
   const to = $("wd-to").value.trim();
   const m = slots["wd-msg"];
-  const dest = to || (S.owner && S.owner.address) || "your address";
+  const dest = to || myAddress() || (S.owner && S.owner.address) || "your address";
   if (amount && !/^\d*(\.\d{1,8})?$/.test(amount)) { m.className = "inline-msg err"; setText(m, "Write the amount in ZEC, at most 8 decimals."); return; }
   const text = (amount ? "Send " + amount + " ZEC" : "Send everything (" + zec(w.balance_zat) + " ZEC less the fee)") + " to " + dest + "?\n\nPending agent payments from the same funds will fail.";
   if (!await ask("Withdraw?", text, "Sign and send")) return;
@@ -2722,7 +2796,7 @@ async function withdraw(btn) {
     try {
       const body = {};
       if (amount) body.amount_zec = amount;
-      if (to) body.to = to;
+      if (to || myAddress()) body.to = to || myAddress();
       const v = await ownerPost("/owner/wallets/" + enc(w.profile.address) + "/withdraw", body);
       m.className = "inline-msg ok";
       setText(m, "Sent " + v.amount + " ZEC (fee " + zec(v.fee_zat) + " ZEC). It settles once mined.");
@@ -2734,14 +2808,14 @@ async function withdraw(btn) {
 }
 async function closeWallet(btn) {
   const w = S.wallet; if (!w) return;
-  const dest = (S.owner && S.owner.address) || "your address";
-  const toField = el("input", { type: "text", id: "close-to", class: "mono", autocomplete: "off", spellcheck: "false", placeholder: "Your address" });
+  const dest = myAddress() || (S.owner && S.owner.address) || "your address";
+  const toField = el("input", { type: "text", id: "close-to", class: "mono", autocomplete: "off", spellcheck: "false", placeholder: "Your address", value: myAddress() });
   const body = el("div", {},
     el("p", { text: "All funds (" + zec(w.balance_zat) + " ZEC, less the fee) go back to " + shortAddr(dest) + ", or to the address below." }),
     el("div", { class: "field", style: "white-space:normal" }, el("label", { for: "close-to" }, "Return funds to"), toField),
     el("p", {}, el("b", { text: "This cannot be undone." }), " The policy cannot be reopened."));
   if (!await ask("Close this policy for good?", body, "Close and return funds", true)) return;
-  const to = toField.value.trim();
+  const to = toField.value.trim() || myAddress();
   await act(btn, async () => {
     try {
       const v = await ownerPost("/owner/wallets/" + enc(w.profile.address) + "/close", to ? { to } : {});
@@ -2761,7 +2835,7 @@ function fromHash() {
 window.addEventListener("hashchange", () => { const k = fromHash(); if (k !== S.sel) { if (k) select(k); else openNew(); } });
 
 (function start() {
-  S.signedIn = !!keptSignIn();
+  S.signedIn = !!keptSession();
   S.sel = fromHash();
   render();
   refresh();

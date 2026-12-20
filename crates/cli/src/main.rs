@@ -175,6 +175,13 @@ enum Cmd {
         #[command(subcommand)]
         cmd: AgentCmd,
     },
+    /// Signs a message as `zcash-cli signmessage` does, with a key of the store: prints the
+    /// base64 signature and the key's transparent address. Signs the console's sign-in message.
+    SignMessage {
+        #[arg(long)]
+        key: String,
+        message: String,
+    },
     /// Serves the owner console on this machine; it signs with the owner's local key.
     Console {
         #[arg(long)]
@@ -650,6 +657,21 @@ fn main() -> Result<()> {
                 flags += &format!(" --network {}", net.alias);
             }
             agent_cmd(j, &host, &keys, &flags, cmd)?
+        }
+        Cmd::SignMessage { key, message } => {
+            let k = keys.load(&key)?;
+            // A message pasted from a terminal may carry Windows line ends; the console's
+            // message has bare `\n`.
+            let message = message.replace("\r\n", "\n");
+            let signature = allowit_zcash_cli::signin::sign_message(&k, &message)?;
+            let v = json!({ "address": p2pkh(net, &k.public()), "signature": signature });
+            print(j, &v, || {
+                format!(
+                    "{}\n{}",
+                    v["signature"].as_str().unwrap_or_default(),
+                    v["address"].as_str().unwrap_or_default()
+                )
+            });
         }
         Cmd::Console { owner, listen } => {
             let o = keys.load(&owner)?;

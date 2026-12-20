@@ -1,9 +1,10 @@
 //! Optional model help for the owner's words: Gemini drafts the policy. It picks one of the
 //! three policies and gives its values and a short reply to the owner, as JSON under a schema.
-//! Every value is checked: an address must appear verbatim in the owner's words or the current
-//! draft and suit the policy; amounts are above 0 and at most 100 ZEC with at most 8 decimals;
-//! the lifetime is 1 to 365 days. Any failure (no answer in time, an error, junk, a refused
-//! value) leaves the owner's words to the rule-based reader (`drafts`).
+//! Every value is checked: an address must appear verbatim in the owner's words, the current
+//! draft or the owner's earlier messages and suit the policy; amounts are above 0 and at most
+//! 100 ZEC with at most 8 decimals; the lifetime is 1 to 365 days. On a follow-up, a value the
+//! answer leaves null keeps the current draft's. Any failure (no answer in time, an error, junk,
+//! a refused value) leaves the owner's words to the rule-based reader (`drafts`).
 //!
 //! Gemini runs with `GEMINI_API_KEY` (model `GEMINI_MODEL`); without it the console reads the
 //! owner's words only. The key is never printed.
@@ -195,7 +196,19 @@ fn plain(s: &str) -> String {
         .join(" ")
 }
 
-/// The draft from the model's `answer` to the owner's `text`, or why it is refused.
+/// Where a follow-up's addresses may come from: the draft's parameters and every owner message
+/// of its conversation (as written and as read).
+fn known_words(d: &Draft) -> Vec<String> {
+    let mut known = vec![serde_json::to_string(&d.params).unwrap_or_default()];
+    for m in d.conversation.iter().filter(|m| m.role == "owner") {
+        known.push(m.text.clone());
+        known.extend(m.read_as.clone());
+    }
+    known
+}
+
+/// The draft from the model's `answer` to the owner's `text`, or why it is refused. On a
+/// follow-up, values the answer leaves null keep the current draft's.
 pub fn check(answer: &str, text: &str, current: Option<&Draft>, now: u64) -> Result<Draft> {
     let a: Answer = serde_json::from_str(answer.trim()).context("the answer is not the schema")?;
     let policy = match a.policy.as_str() {
@@ -208,11 +221,11 @@ pub fn check(answer: &str, text: &str, current: Option<&Draft>, now: u64) -> Res
     {
         bail!("a signed policy keeps its kind");
     }
-    let known = current.map(|c| serde_json::to_string(&c.params).unwrap_or_default());
+    let known = current.map(known_words).unwrap_or_default();
     let mut addresses = Vec::new();
     for addr in &a.addresses {
         let addr = addr.trim();
-        let given = text.contains(addr) || known.as_deref().is_some_and(|k| k.contains(addr));
+        let given = text.contains(addr) || known.iter().any(|k| k.contains(addr));
         if addr.is_empty() || !given {
             bail!("an address is not in the owner's words or the draft");
         }
@@ -384,6 +397,60 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    /// A reports draft with a seller, limits and a topic, as the owner's first message makes it.
+    fn reports_draft() -> Draft {
+        let owner = format!("buy vault risk research up to .002 each from {SELLER}, fund 0.01");
+        draft(
+            &says(reports(vec![SELLER], json!(0.002))),
+            &owner,
+            None,
+            NOW,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_follow_up_keeps_what_the_answer_leaves_null() {
+        let d = reports_draft();
+        let a = json!({ "policy": "reports", "addresses": [], "expires_in_days": 14,
+            "per_payment_zec": null, "daily_zec": null, "total_zec": null, "topic": null,
+            "reply": "The permission now lasts two weeks." });
+        let d2 = draft(&says(a), "Make it last two weeks", Some(&d), NOW + 60).unwrap();
+        assert_eq!(d2.revision, 2);
+        assert_eq!(d2.params["expires_at"], json!(NOW + 60 + 14 * 86_400));
+        for k in [
+            "report_limit",
+            "daily_spending_limit",
+            "daily_volume_limit",
+            "lifetime_spending_limit",
+            "evidence_sellers",
+            "topic",
+            "question",
+        ] {
+            assert_eq!(d2.params[k], d.params[k], "{k}");
+        }
+        assert_eq!(d2.funding_zec, d.funding_zec);
+        assert!(d2.notes.is_empty(), "{:?}", d2.notes);
+        // Taking the seller off empties the list.
+        let a = json!({ "policy": "reports", "addresses": [], "reply": "No seller now." });
+        let d3 = draft(&says(a), "remove the seller", Some(&d2), NOW + 120).unwrap();
+        assert_eq!(d3.params["evidence_sellers"], json!([]));
+        assert_eq!(d3.params["report_limit"], d.params["report_limit"]);
+    }
+
+    #[test]
+    fn a_follow_up_may_use_addresses_from_earlier_messages() {
+        let mut d = reports_draft();
+        d.params["evidence_sellers"] = json!([]);
+        let a = reports(vec![SELLER], json!(0.002));
+        let d2 = draft(&says(a), "Make it last two weeks", Some(&d), NOW).unwrap();
+        assert_eq!(d2.params["evidence_sellers"], json!([SELLER]));
+        // An address in no message and not in the draft is still refused.
+        let forged = SELLER.replace("p4", "p5");
+        let a = reports(vec![&forged], json!(0.002));
+        assert!(draft(&says(a), "Make it last two weeks", Some(&d), NOW).is_none());
     }
 
     #[test]
