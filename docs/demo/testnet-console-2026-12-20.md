@@ -20,4 +20,5 @@ as it would on the agent's own machine. Custody T only: the console marks Custod
 | Close | console | Close wallet, return address the faucet's: paused, swept 0.0124 TAZ, version 5 "Closed"; the agent's next call: `409 wallet_closed` | [`6b1681cf…69effd`](https://testnet.zcashexplorer.app/transactions/6b1681cf7391d8b7da5ff1f8567ac6c8d49f97e0b5214524fdb983b9e669effd) |
 
 Every transaction above is final on the testnet (blocks 4,765,252 to 4,765,267). Found on the way: after payments the
-Funding line still says "Received" for the current balance; it should say "Balance". Not changed in this version.
+Funding line still said "Received" for the current balance; fixed in the next commit, which also cuts the console
+down to a client's flow (checked on the testnet the same day: create, fund, close).
