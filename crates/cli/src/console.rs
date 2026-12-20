@@ -113,6 +113,9 @@ fn classify(e: anyhow::Error) -> ConsoleError {
     if let Some(r) = e.downcast_ref::<HostRefusal>() {
         return ConsoleError::new(r.status, &r.code, r.message.clone());
     }
+    if e.downcast_ref::<drafts::Unavailable>().is_some() {
+        return ConsoleError::new(503, "drafts_unavailable", format!("{e:#}"));
+    }
     if let Some(p) = e.downcast_ref::<PolicyChanged>() {
         return ConsoleError::new(409, "policy_changed", p.to_string());
     }
@@ -1209,7 +1212,11 @@ async fn draft_message(
     };
     let d = with_drafts(&app, move |s| {
         let mut prev = s.get(&id).cloned().ok_or_else(no_draft)?;
-        if let Some(p) = current {
+        // An unsigned proposal is still pending: the next message changes the proposal, so its
+        // earlier changes hold. Only with nothing pending does the wallet's rules come first.
+        if let Some(p) = current
+            && !change_pending(&prev)
+        {
             prev.params = p;
         }
         let d = draft_from_text(&text, Some(&prev)).ok_or_else(not_understood)?;
@@ -1218,6 +1225,11 @@ async fn draft_message(
     })
     .await?;
     Ok(draft_json(d))
+}
+
+/// A signed draft whose latest revision the owner has not signed yet.
+fn change_pending(d: &Draft) -> bool {
+    d.wallet.is_some() && d.signed_revision != Some(d.revision)
 }
 
 async fn link_draft(
@@ -1243,7 +1255,7 @@ async fn link_draft(
     }
     // The wallet must be this owner's, on the host, under the draft's policy.
     let (addr, policy) = (wallet.clone(), draft.policy_id.clone());
-    owner_action(&app, move |app| {
+    let held = owner_action(&app, move |app| {
         let w = owned_view(app, &addr)?;
         if w["config"]["policy_id"].as_str() != Some(policy.as_str()) {
             return Err(refuse(
@@ -1252,15 +1264,20 @@ async fn link_draft(
                 format!("this wallet runs another policy than {policy}"),
             ));
         }
-        Ok(())
+        Ok(w["config"]["params"].clone())
     })
     .await?;
     let d = with_drafts(&app, move |s| {
         let mut d = s.get(&id).cloned().ok_or_else(no_draft)?;
+        // A revision counts as signed only when the wallet holds its parameters: the revision read
+        // here, under the lock, is the one compared.
+        let holds = held.as_object() == Some(&d.params);
         match &d.wallet {
             Some(w) if *w == wallet => {
-                d.signed_revision = Some(d.revision);
-                s.put(d.clone())?;
+                if holds && d.signed_revision != Some(d.revision) {
+                    d.signed_revision = Some(d.revision);
+                    s.put(d.clone())?;
+                }
                 return Ok(d);
             }
             Some(_) => return Err(draft_signed()),
@@ -1274,7 +1291,9 @@ async fn link_draft(
             ));
         }
         d.wallet = Some(wallet);
-        d.signed_revision = Some(d.revision);
+        if holds {
+            d.signed_revision = Some(d.revision);
+        }
         d.updated_at = drafts::rfc3339(crate::now());
         s.put(d.clone())?;
         Ok(d)
@@ -1537,10 +1556,11 @@ pub async fn serve(
         .with_context(|| format!("bind {addr}"))?;
     let bound = listener.local_addr()?;
     let pk = owner.public().to_hex();
-    // Drafts are never worth a console that does not start: an unreadable store starts empty.
+    // Drafts are never worth a console that does not start; an unreadable store starts without
+    // drafts and refuses writes, so the file it could not read is never overwritten.
     let drafts = DraftStore::load(&keys.dir).unwrap_or_else(|e| {
-        eprintln!("drafts: {e:#}; starting with no drafts");
-        DraftStore::empty(&keys.dir)
+        eprintln!("drafts: {e:#}; starting with no drafts, and drafts cannot be saved");
+        DraftStore::unavailable(&keys.dir)
     });
     let app = Arc::new(App {
         host,
@@ -2691,6 +2711,28 @@ mod tests {
         json!({ "text": text }).to_string()
     }
 
+    /// A console whose `drafts.json` could not be read answers 503 to a new draft and leaves the
+    /// file as it was.
+    #[tokio::test]
+    async fn an_unreadable_draft_store_refuses_writes() {
+        let keys = temp_store("drafts-na");
+        let (app, _) = test_app_in(keys.clone());
+        std::fs::create_dir_all(&keys.dir).unwrap();
+        std::fs::write(keys.dir.join("drafts.json"), b"kept").unwrap();
+        *app.drafts.lock().unwrap() = DraftStore::unavailable(&keys.dir);
+        let (s, _, v) = send(&app, post_json("/owner/drafts", &text_body(EXAMPLES[2]))).await;
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (StatusCode::SERVICE_UNAVAILABLE, Some("drafts_unavailable")),
+            "{v}"
+        );
+        assert_eq!(
+            std::fs::read(keys.dir.join("drafts.json")).unwrap(),
+            b"kept"
+        );
+        let _ = std::fs::remove_dir_all(keys.dir.parent().unwrap());
+    }
+
     #[tokio::test]
     async fn drafts_are_created_refined_linked_and_deleted() {
         let keys = temp_store("drafts");
@@ -2958,6 +3000,7 @@ mod tests {
             let (s, _, l) = send(&app, link(id, &w["address"])).await;
             assert_eq!(s, StatusCode::OK, "{l}");
             assert_eq!(l["draft"]["wallet"], w["address"]);
+            assert_eq!(l["draft"]["signed_revision"], 1, "{l}");
             // A second draft of the same policy cannot take the same wallet.
             let (_, _, v2) = send(&app, post_json("/owner/drafts", &text_body(text))).await;
             let id2 = v2["draft"]["id"].as_str().unwrap();
@@ -2992,10 +3035,36 @@ mod tests {
         )
         .await;
         assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(v["draft"]["params"]["daily_spending_limit"], 3_000_000);
+        // A second message before signing changes the pending proposal: both changes hold.
+        let (s, _, v) = send(
+            &app,
+            post_json(
+                &format!("/owner/drafts/{id}/messages"),
+                &text_body("slippage 0.5%"),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
         let proposal = v["draft"].clone();
         assert_eq!(proposal["wallet"], w["address"]);
         assert_eq!(proposal["policy_id"], "swaps");
         assert_eq!(proposal["params"]["daily_spending_limit"], 3_000_000);
+        assert_eq!(proposal["params"]["max_slippage_bps"], 50);
+        assert_eq!(proposal["revision"], 3);
+        // Linking the same wallet before the change is signed leaves the change pending: the
+        // wallet does not hold its parameters yet.
+        let (s, _, v) = send(
+            &app,
+            post_json(
+                &format!("/owner/drafts/{id}/wallet"),
+                &json!({ "wallet": addr }).to_string(),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(v["draft"]["signed_revision"], 1);
+        assert_eq!(v["draft"]["revision"], 3);
         let (s, _, v) = send(
             &app,
             post_json(
@@ -3007,8 +3076,8 @@ mod tests {
         assert_eq!(s, StatusCode::OK, "{v}");
         let (_, _, v) = send(&app, get(&format!("/api/wallets/{addr}"))).await;
         assert_eq!(v["config"]["params"]["daily_spending_limit"], 3_000_000);
+        assert_eq!(v["config"]["params"]["max_slippage_bps"], 50);
         assert_eq!(proposal["signed_revision"], 1);
-        assert_eq!(proposal["revision"], 2);
         // The signed change is marked on the draft by linking the same wallet again.
         let (s, _, v) = send(
             &app,
@@ -3019,7 +3088,7 @@ mod tests {
         )
         .await;
         assert_eq!(s, StatusCode::OK, "{v}");
-        assert_eq!(v["draft"]["signed_revision"], 2);
+        assert_eq!(v["draft"]["signed_revision"], 3);
         let _ = std::fs::remove_dir_all(root);
     }
 

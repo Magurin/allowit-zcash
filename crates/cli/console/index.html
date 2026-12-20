@@ -969,11 +969,17 @@ function ask(title, body, okLabel, danger, plain) {
     $("dlg-cancel").focus();
   });
 }
-async function act(button, fn) {
+// `key` marks the action in flight (S.inflight[key] = its wallet), so a render in the meantime
+// does not enable its button again.
+async function act(button, fn, key, scope) {
   if (button) button.disabled = true;
+  if (key) S.inflight[key] = scope || true;
   try { return await fn(); }
-  finally { if (button) button.disabled = false; render(); }
+  finally { if (key) delete S.inflight[key]; if (button) button.disabled = false; render(); }
 }
+// An action that moves the wallet's money or changes its rules is in flight.
+const WALLET_ACTIONS = ["faucet", "withdraw", "close", "pause", "resume", "signChange"];
+function walletBusy(addr) { return WALLET_ACTIONS.some((k) => S.inflight[k] !== undefined && (S.inflight[k] === true || S.inflight[k] === addr)); }
 
 // ----- state -----
 
@@ -994,6 +1000,8 @@ const S = {
   pick: { custody: "t", agentName: "", key: "" },   // the review choices of the draft on screen
   review: null,
   composing: false, revising: false,
+  inflight: {},                          // action -> its wallet address (or draft id), while its request has not returned
+  walletsAt: 0,                          // when the wallets list was last read
 };
 
 const SIGNED_KEY = "allowit-console-signed-in";
@@ -1220,7 +1228,7 @@ async function refresh() {
     if (!S.setup || (S.signedIn && S.sel && S.sel.startsWith("d:"))) tasks.push(loadSetup());
     if (S.signedIn) {
       tasks.push(apiGet("/health").then((v) => { S.health = v; }));
-      tasks.push(apiGet("/wallets").then((v) => { S.wallets = v || []; }));
+      tasks.push(apiGet("/wallets").then((v) => { S.wallets = v || []; S.walletsAt = Date.now(); }));
       tasks.push(apiGet("/held").then((v) => { S.held = v || []; }));
       tasks.push(loadDrafts());
     }
@@ -1627,7 +1635,8 @@ function stable(v) { return JSON.stringify(v, (k, x) => (x && typeof x === "obje
 // A change the owner asked for on a signed policy and has not signed yet.
 function pendingChange(it) {
   const d = it.draft, w = S.wallet && S.walletFor === it.addr ? S.wallet : null;
-  if (!it.addr || !d || !w || d.signed_revision == null || !(d.revision > d.signed_revision)) return null;
+  // No signed revision yet: the wallet was linked while it held other rules, so the draft is pending.
+  if (!it.addr || !d || !w || (d.signed_revision != null && !(d.revision > d.signed_revision))) return null;
   const before = w.config.params || {}, after = d.params || {};
   if (stable(before) === stable(after)) return null;
   const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])];
@@ -1781,6 +1790,7 @@ const DEST_KEYS = ["destinations", "evidence_sellers", "recipients"];
 function signBlockers(it, pol) {
   const out = [];
   const params = it.draft.params;
+  if (signingMark(it.draft.id) || S.inflight.create === it.draft.id) out.push("Checking whether the wallet was created…");
   if (!S.owner || !S.owner.public_key) out.push("Loading your owner key…");
   if (!it.draft.policy_id || !params) out.push("Describe what the agent may do first.");
   else if (!pol) out.push(S.info ? "This policy is not available right now." : "Loading…");
@@ -1887,7 +1897,7 @@ function openReview(it) {
   if (!it.draft || signBlockers(it, pol).length) return;
   const a = chosenAgent();
   const d = it.draft;
-  S.review = { draftId: d.id, body: { policy_id: d.policy_id, source_hash: pol.hash, params: d.params, custody: S.pick.custody, agent: a.body } };
+  S.review = { draftId: d.id, agentKey: a.public_key, body: { policy_id: d.policy_id, source_hash: pol.hash, params: d.params, custody: S.pick.custody, agent: a.body } };
   // Every parameter the wallet is signed with, not a summary of them.
   clear($("rv-body"),
     el("dl", { class: "facts review-facts" },
@@ -1917,17 +1927,55 @@ const LINK_KEY = "allowit-console-link:";
 function pendingLink(id) { try { return localStorage.getItem(LINK_KEY + id) || ""; } catch (e) { return ""; } }
 function keepLink(id, addr) { try { localStorage.setItem(LINK_KEY + id, addr); } catch (e) { /* not kept */ } }
 function forgetLink(id) { try { localStorage.removeItem(LINK_KEY + id); } catch (e) { /* not kept */ } }
+// Refusals that a retry does not change: the page stops linking and says so once.
+const LINK_FINAL = { 409: ["policy_mismatch", "wallet_linked", "draft_signed"], 403: ["not_owner"] };
+// True when linked, null when the console refused the link for good, false when it may still link.
 async function linkDraft(id, addr) {
   try {
     const r = await ownerPost("/owner/drafts/" + enc(id) + "/wallet", { wallet: addr });
     upsertDraft(r.draft); forgetLink(id);
     return true;
   } catch (e) {
-    if (e.status === 404) forgetLink(id); else keepLink(id, addr);
+    if (e.status === 404) { forgetLink(id); return false; }
+    if ((LINK_FINAL[e.status] || []).includes(e.code)) {
+      forgetLink(id);
+      say("err", "The policy was not linked to its wallet: " + (e.detail ? sentence(e.detail) : e.message), true);
+      return null;
+    }
+    keepLink(id, addr);
     return false;
   }
 }
+function linkWaiting(d) { return !!d && !d.wallet && !!(pendingLink(d.id) || signingMark(d.id)); }
+
+// While the console creates a wallet, the page keeps a marker in this browser: if the answer is
+// lost, the wallet is looked up in the owner's list and linked, and the draft is not signed twice.
+const SIGNING_KEY = "allowit-console-signing:";
+const SIGNING_GRACE_MS = 120000;
+function signingMark(id) { try { const v = localStorage.getItem(SIGNING_KEY + id); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
+function keepSigning(id, m) { try { localStorage.setItem(SIGNING_KEY + id, JSON.stringify(m)); } catch (e) { /* not kept */ } }
+function forgetSigning(id) { try { localStorage.removeItem(SIGNING_KEY + id); } catch (e) { /* not kept */ } }
+// The wallet a lost answer created for draft `id`, if the owner's list shows it.
+function signedWallet(id, m) {
+  const taken = new Set(m.before || []);
+  for (const x of S.drafts) if (x.id !== id) { if (x.wallet) taken.add(x.wallet); const p = pendingLink(x.id); if (p) taken.add(p); }
+  const key = String(m.agent || "").toLowerCase();
+  return myWallets().find((w) => w.policy_id === m.policy_id && String(w.agent || "").toLowerCase() === key && !taken.has(w.address)) || null;
+}
+async function resolveSigning(id) {
+  const m = signingMark(id);
+  if (!m) return null;
+  if (S.inflight.create === id) return null;
+  const d = S.drafts.find((x) => x.id === id);
+  if (!d || d.wallet || pendingLink(id)) { forgetSigning(id); return d ? d.wallet || pendingLink(id) || null : null; }
+  const w = signedWallet(id, m);
+  if (w) { keepLink(id, w.address); forgetSigning(id); await linkDraft(id, w.address); return w.address; }
+  // No such wallet in a list read well after the attempt: nothing was created.
+  if (S.walletsAt > (Number(m.at) || 0) + SIGNING_GRACE_MS) forgetSigning(id);
+  return null;
+}
 async function retryLinks() {
+  for (const d of S.drafts) await resolveSigning(d.id);
   for (const d of S.drafts) {
     const addr = pendingLink(d.id);
     if (!addr) continue;
@@ -1938,27 +1986,50 @@ async function retryLinks() {
 
 $("rv-ok").onclick = async () => {
   if (reviewBusy || !S.review) return;
-  const { body, draftId } = S.review;
+  const { body, draftId, agentKey } = S.review;
+  if (signingMark(draftId)) return;
   reviewBusy = true;
   for (const id of ["rv-ok", "rv-cancel", "rv-close"]) $(id).disabled = true;
   setText($("rv-err"), "");
   setText($("rv-status"), "Creating the wallet…");
-  try {
-    const v = await ownerPost("/owner/wallets", body);
-    keepLink(draftId, v.address);
-    setText($("rv-status"), "Linking the policy…");
-    const linked = await linkDraft(draftId, v.address);
+  keepSigning(draftId, { agent: agentKey, policy_id: body.policy_id, at: Date.now(), before: myWallets().map((w) => w.address) });
+  S.inflight.create = draftId;
+  let unsure = false;
+  const done = (addr, linked) => {
     reviewBusy = false;
     $("review").close();
     S.review = null;
-    say(linked ? "ok" : "err", linked ? "Signed. Fund the allowance next." : "Signed. The policy is linked to its wallet as soon as the server answers.", !linked);
-    select("d:" + draftId, "p-funding");
+    if (linked !== null) say(linked ? "ok" : "err", linked ? "Signed. Fund the allowance next." : "Signed. The policy is linked to its wallet as soon as the server answers.", !linked);
+    select(linked === null ? "w:" + addr : "d:" + draftId, "p-funding");
+  };
+  try {
+    const v = await ownerPost("/owner/wallets", body);
+    keepLink(draftId, v.address); forgetSigning(draftId);
+    delete S.inflight.create;
+    setText($("rv-status"), "Linking the policy…");
+    done(v.address, await linkDraft(draftId, v.address));
   } catch (e) {
-    clear($("rv-err"), icon("alert", 14), el("span", { text: "Refused: " + (e.detail ? sentence(e.detail) : e.message) }));
-    setText($("rv-status"), e.code === "policy_changed" ? "Nothing was created. The policy changed: reload and review it again." : "Nothing was created.");
+    delete S.inflight.create;
+    if (e.status >= 400 && e.status < 500) {
+      // The console refused before creating anything.
+      forgetSigning(draftId);
+      clear($("rv-err"), icon("alert", 14), el("span", { text: "Refused: " + (e.detail ? sentence(e.detail) : e.message) }));
+      setText($("rv-status"), e.code === "policy_changed" ? "Nothing was created. The policy changed: reload and review it again." : "Nothing was created.");
+    } else {
+      // No answer: the wallet may exist. Look for it before anything is offered again.
+      unsure = true;
+      clear($("rv-err"), icon("alert", 14), el("span", { text: e.message }));
+      setText($("rv-status"), "Checking whether the wallet was created…");
+      try { S.wallets = (await apiGet("/wallets")) || []; S.walletsAt = Date.now(); } catch (e2) { /* the next refresh looks again */ }
+      const found = await resolveSigning(draftId);
+      if (found) { unsure = false; reviewBusy = false; done(found, pendingLink(draftId) ? false : S.drafts.some((x) => x.id === draftId && x.wallet) ? true : null); }
+    }
   } finally {
+    delete S.inflight.create;
     reviewBusy = false;
     for (const id of ["rv-ok", "rv-cancel", "rv-close"]) $(id).disabled = false;
+    if (unsure || signingMark(draftId)) $("rv-ok").disabled = true;
+    render();
   }
 };
 
@@ -1996,17 +2067,21 @@ function fillConversation(it) {
       el("dl", { class: "facts review-facts" }, ch.rows.map((r) => fact(r.label, r.text))),
       el("div", { class: "btn-row" }, el("button", { type: "button", class: "btn btn-primary", onclick: (e) => signChange(e.currentTarget, current(it)) }, "Review and sign"))] : []);
   }
+  const chb = slots.change.querySelector("button");
+  if (chb) chb.disabled = walletBusy(it.addr);
   const send = slots["revise-send"];
   if (send) {
     const ta = $("revise");
-    ta.disabled = S.revising;
-    send.disabled = S.revising || !ta.value.trim();
+    // A draft signed into a wallet the console has not linked yet takes no changes here.
+    const wait = linkWaiting(it.draft);
+    ta.disabled = S.revising || wait;
+    send.disabled = S.revising || wait || !ta.value.trim();
     sendIcon(send, S.revising);
   }
 }
 async function revise(it, ta) {
   const text = ta.value.trim();
-  if (!text || S.revising || !it.draft) return;
+  if (!text || S.revising || !it.draft || linkWaiting(it.draft)) return;
   S.revising = true; fillConversation(it);
   try {
     const v = await ownerPost("/owner/drafts/" + enc(it.draft.id) + "/messages", { text });
@@ -2027,7 +2102,7 @@ async function signChange(btn, it) {
       say("ok", "Saved. The new rules apply now.");
       await refresh();
     } catch (e) { say("err", e.code === "stale_form" ? "The rules changed meanwhile. Review the changes again." : "Not saved: " + e.message, true); }
-  });
+  }, "signChange", it.addr);
 }
 
 // ----- Funding: a mandate. The owner's wallet pays the allowance once; the agent then pays within the limits. -----
@@ -2128,7 +2203,7 @@ function fillFunding(it, w) {
     let b = slots.faucet.querySelector("button");
     if (!b) { b = el("button", { type: "button", class: "btn btn-sm", onclick: (e) => faucet(e.currentTarget) }); slots.faucet.append(b); }
     if (b.dataset.label !== label) { b.dataset.label = label; clear(b, icon("droplet", 14), label); }
-    b.disabled = !a.value || !!a.error;
+    b.disabled = !a.value || !!a.error || walletBusy(w.profile.address);
     b.title = a.value ? "" : "Set an allowance first";
   }
   // Agent access, once funded.
@@ -2151,7 +2226,7 @@ async function faucet(btn) {
       m.title = v.txid || "";
       await refresh();
     } catch (e) { m.className = "inline-msg err"; setText(m, "The faucet did not pay: " + e.message); }
-  });
+  }, "faucet", w.profile.address);
 }
 function fillAgent(w) {
   const a = S.agent;
@@ -2211,10 +2286,11 @@ function fillUsage(it, w) {
   renderLimits(w);
   renderOps(w);
   renderTrace();
-  slots["b-pause"].disabled = c.paused || c.closed;
-  slots["b-resume"].disabled = !c.paused || c.closed;
-  slots["b-withdraw"].disabled = c.closed;
-  slots["b-close"].disabled = c.closed;
+  const busy = walletBusy(w.profile.address);
+  slots["b-pause"].disabled = c.paused || c.closed || busy;
+  slots["b-resume"].disabled = !c.paused || c.closed || busy;
+  slots["b-withdraw"].disabled = c.closed || busy;
+  slots["b-close"].disabled = c.closed || busy;
   $("wd-amount").disabled = c.closed; $("wd-to").disabled = c.closed;
 }
 
@@ -2382,14 +2458,14 @@ async function pause(btn) {
   await act(btn, async () => {
     try { await ownerPost("/owner/wallets/" + enc(w.profile.address) + "/pause"); say("ok", "Paused."); await refresh(); }
     catch (e) { say("err", "Pause failed: " + e.message, true); }
-  });
+  }, "pause", w.profile.address);
 }
 async function resume(btn) {
   const w = S.wallet; if (!w) return;
   await act(btn, async () => {
     try { await ownerPost("/owner/wallets/" + enc(w.profile.address) + "/resume"); say("ok", "Resumed."); await refresh(); }
     catch (e) { say("err", "Resume failed: " + e.message, true); }
-  });
+  }, "resume", w.profile.address);
 }
 async function withdraw(btn) {
   const w = S.wallet; if (!w) return;
@@ -2412,7 +2488,7 @@ async function withdraw(btn) {
       $("wd-amount").value = "";
       await refresh();
     } catch (e) { m.className = "inline-msg err"; setText(m, "Withdrawal failed: " + e.message); }
-  });
+  }, "withdraw", w.profile.address);
 }
 async function closeWallet(btn) {
   const w = S.wallet; if (!w) return;
@@ -2430,7 +2506,7 @@ async function closeWallet(btn) {
       say("ok", "Closed." + (v.sweep ? " Returned " + zec(v.sweep.amount_zat) + " ZEC." : " There was nothing to return."), true);
       await refresh();
     } catch (e) { say("err", "Close failed: " + e.message + "\nSome steps may have happened; check the policy's state.", true); }
-  });
+  }, "close", w.profile.address);
 }
 
 // ----- start -----

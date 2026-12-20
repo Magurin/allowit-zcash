@@ -1520,7 +1520,22 @@ pub fn rfc3339(secs: u64) -> String {
 pub struct DraftStore {
     path: PathBuf,
     drafts: Vec<Draft>,
+    /// False for a store whose file could not be read: it refuses writes rather than overwrite
+    /// drafts it never saw.
+    writable: bool,
 }
+
+/// A write to a store whose `drafts.json` could not be read at start.
+#[derive(Debug)]
+pub struct Unavailable;
+
+impl std::fmt::Display for Unavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("drafts cannot be saved: the console could not read drafts.json at start")
+    }
+}
+
+impl std::error::Error for Unavailable {}
 
 #[derive(Serialize, Deserialize)]
 struct DraftFile {
@@ -1551,15 +1566,20 @@ impl DraftStore {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
             Err(e) => return Err(e).with_context(|| format!("read {}", path.display())),
         };
-        Ok(Self { path, drafts })
+        Ok(Self {
+            path,
+            drafts,
+            writable: true,
+        })
     }
 
-    /// An empty store at `dir`, for a console whose `drafts.json` cannot be read: each write
-    /// tries the file again.
-    pub fn empty(dir: &Path) -> Self {
+    /// An empty store at `dir`, for a console whose `drafts.json` cannot be read: it shows no
+    /// drafts and refuses every write, so the unread file stays as it is.
+    pub fn unavailable(dir: &Path) -> Self {
         Self {
             path: dir.join("drafts.json"),
             drafts: Vec::new(),
+            writable: false,
         }
     }
 
@@ -1616,10 +1636,16 @@ impl DraftStore {
     /// Writes a temporary file beside `drafts.json`, flushes it to the disk and renames it over
     /// the old one, so a crash leaves the old file or the new one, never a part.
     fn write(&self, drafts: &[Draft]) -> Result<()> {
+        if !self.writable {
+            return Err(Unavailable.into());
+        }
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let tmp = self.path.with_extension("json.tmp");
+        // One temporary name per process, so two consoles on one key store never share it.
+        let tmp = self
+            .path
+            .with_extension(format!("json.{}.tmp", std::process::id()));
         let bytes = serde_json::to_vec_pretty(&json!({ "drafts": drafts }))?;
         let mut f =
             std::fs::File::create(&tmp).with_context(|| format!("write {}", tmp.display()))?;
@@ -2019,7 +2045,30 @@ mod tests {
         let mut s2 = s2;
         s2.remove(&d.id).unwrap();
         assert_eq!(DraftStore::load(&dir).unwrap().len(), 1);
-        assert!(!dir.join("drafts.json.tmp").exists());
+        assert!(
+            !dir.join(format!("drafts.json.{}.tmp", std::process::id()))
+                .exists()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A store whose file could not be read refuses writes, and the file stays as it was.
+    #[test]
+    fn an_unavailable_store_refuses_writes() {
+        let dir = std::env::temp_dir().join(format!("azc-drafts-na-{}", crate::new_request_id()));
+        let mut s = DraftStore::load(&dir).unwrap();
+        let d = draft("Swap up to 0.01 ZEC a day", None, NOW);
+        s.put(d.clone()).unwrap();
+        let before = std::fs::read(dir.join("drafts.json")).unwrap();
+        let mut na = DraftStore::unavailable(&dir);
+        assert!(na.is_empty());
+        let e = na
+            .put(draft("Pay vendors 0.01 each", None, NOW))
+            .unwrap_err();
+        assert!(e.downcast_ref::<Unavailable>().is_some(), "{e:#}");
+        assert!(na.remove(&d.id).unwrap_err().is::<Unavailable>());
+        assert!(na.is_empty());
+        assert_eq!(std::fs::read(dir.join("drafts.json")).unwrap(), before);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
