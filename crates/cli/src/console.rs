@@ -1173,16 +1173,31 @@ async fn restated(app: &Shared, text: &str, current: Option<Draft>) -> Option<St
         .flatten()
 }
 
-/// The draft the reader makes of the owner's `text`, reading the model's restatement first when
-/// there is one; the conversation keeps the owner's own words.
+/// The draft the reader makes of the owner's `text`, with the model's restatement as help; the
+/// conversation keeps the owner's own words.
+///
+/// When the owner's words alone make a draft, the restatement's draft is taken only if it agrees
+/// with it on every amount, address, the funding and the agent (`drafts::same_money`): the model
+/// may change the topic or the policy, never a number's unit or role. When the owner's words alone
+/// make none, the restatement's draft is taken (`gemini::restate` refused any value the owner did
+/// not give) and the conversation shows what was read in their place.
 fn read_owner(text: &str, restated: Option<&str>, previous: Option<&Draft>) -> Option<Draft> {
-    if let Some(r) = restated
-        && let Some(mut d) = draft_from_text(r, previous)
-    {
-        drafts::keep_owner_words(&mut d, text, r);
-        return Some(d);
+    let own = draft_from_text(text, previous);
+    let Some(r) = restated else {
+        return own;
+    };
+    match (own, draft_from_text(r, previous)) {
+        (Some(o), Some(mut d)) if drafts::same_money(&o, &d) => {
+            drafts::keep_owner_words(&mut d, text, r);
+            Some(d)
+        }
+        (Some(o), _) => Some(o),
+        (None, Some(mut d)) => {
+            drafts::keep_owner_words(&mut d, text, r);
+            Some(d)
+        }
+        (None, None) => None,
     }
-    draft_from_text(text, previous)
 }
 
 fn draft_json(d: Draft) -> Json<Value> {
@@ -2912,6 +2927,55 @@ mod tests {
         assert_eq!(s, StatusCode::OK, "{v}");
         assert_eq!(v["draft"]["params"]["evidence_sellers"], json!([]));
         assert_eq!(v["draft"]["conversation"][2]["text"], "drop that seller");
+    }
+
+    /// A restatement that keeps every number but changes its unit or role is not read: the
+    /// owner's own words make the draft.
+    #[test]
+    fn a_restatement_that_swaps_units_is_not_read() {
+        let owner = "Swap ZEC to USDC, 500000 zats a day for 30 days";
+        let own = draft_from_text(owner, None).expect("the owner's words alone read");
+        let r = "Swap ZEC to USDC, at most 500000 ZEC a day, fund 30 ZEC.";
+        assert_eq!(
+            gemini::invented(r, &[owner]),
+            None,
+            "values_in alone lets it pass"
+        );
+        let d = read_owner(owner, Some(r), None).unwrap();
+        assert_eq!(d.params["daily_spending_limit"], 500_000);
+        assert_eq!(d.params, own.params);
+        assert_eq!(d.funding_zec, None);
+        assert_eq!(d.conversation[0].text, owner);
+        assert_eq!(d.conversation[0].read_as, None);
+    }
+
+    /// A restatement that agrees on every amount and address may add what the owner's words
+    /// left unread, such as the topic.
+    #[test]
+    fn a_matching_restatement_is_read() {
+        let owner = format!("research reports, up to 0.002 each, seller {SELLER}, vault risk pls");
+        let r = format!(
+            "Buy research reports about vault risk, at most 0.002 ZEC per report, only from {SELLER}."
+        );
+        let own = draft_from_text(&owner, None).unwrap();
+        let d = read_owner(&owner, Some(&r), None).unwrap();
+        assert!(drafts::same_money(&own, &d));
+        assert_eq!(d.params["topic"], "vault risk");
+        assert_eq!(d.conversation[0].text, owner);
+        assert_eq!(d.conversation[0].read_as.as_deref(), Some(r.as_str()));
+    }
+
+    /// Owner's words the reader cannot read alone: the restatement makes the draft and the
+    /// conversation keeps what was read in their place.
+    #[test]
+    fn an_unread_message_falls_back_to_the_restatement_and_shows_it() {
+        let owner = "my bot should get the usual small budget, a cent a day";
+        assert!(draft_from_text(owner, None).is_none());
+        let r = "Pay invoices, at most 0.01 ZEC a day.";
+        let d = read_owner(owner, Some(r), None).unwrap();
+        assert_eq!(d.conversation[0].text, owner);
+        assert_eq!(d.conversation[0].read_as.as_deref(), Some(r));
+        assert!(read_owner(owner, None, None).is_none());
     }
 
     /// A failing model, or one that invents a value, leaves the owner's words to the reader;

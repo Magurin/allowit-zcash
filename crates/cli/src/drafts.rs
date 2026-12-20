@@ -360,8 +360,10 @@ struct Said {
     counts: Vec<String>,
     /// A whole number with no unit and nothing that makes it money.
     unmarked: Vec<String>,
-    /// The agent's public key, lowercase hex.
+    /// The agent's public key, lowercase hex; none when the message gives two different keys.
     agent: Option<String>,
+    /// The message gives more than one distinct agent key: none of them is taken.
+    agent_conflict: bool,
     /// The funding amount, a decimal ZEC string; never a limit too.
     funding_zec: Option<String>,
     /// A funding amount of zero was given.
@@ -386,6 +388,7 @@ impl Said {
             && self.counts.is_empty()
             && self.unmarked.is_empty()
             && self.agent.is_none()
+            && !self.agent_conflict
             && self.funding_zec.is_none()
             && !self.zero_funding)
     }
@@ -679,6 +682,9 @@ fn read(text: &str, now: u64) -> Said {
     while i < toks.len() {
         let t = &toks[i];
         if let Some(key) = agent_key(&t.raw) {
+            if said.agent.as_ref().is_some_and(|k| *k != key) {
+                said.agent_conflict = true;
+            }
             said.agent = Some(key);
             i += 1;
             continue;
@@ -864,6 +870,10 @@ fn read(text: &str, now: u64) -> Said {
         {
             said.expiry = Some(NEVER);
         }
+    }
+    // Two different agent keys: which one is meant is not clear, so neither is taken.
+    if said.agent_conflict {
+        said.agent = None;
     }
     said
 }
@@ -1486,6 +1496,9 @@ fn step(text: &str, previous: Option<&Draft>, now: u64, policy: &str, extra: Vec
     if said.zero_funding {
         fresh.push("A funding amount must be above 0 ZEC: ignored.".into());
     }
+    if said.agent_conflict {
+        fresh.push(NOTE_ONE_KEY.into());
+    }
 
     // Notes about an earlier message's wording do not carry over; assumptions do.
     notes.retain(|n| {
@@ -1559,6 +1572,25 @@ fn mentions(said: &Said, agent: Option<&str>) -> String {
         out.push_str(&format!(" Funding: {f} ZEC."));
     }
     out
+}
+
+/// The note when a message gives more than one agent key.
+pub const NOTE_ONE_KEY: &str = "Send just one agent key.";
+
+/// Whether `a` and `b` agree on every amount the owner set: the per-payment, daily and total
+/// limits (by their role, whatever the policy calls them), the address list, the funding and
+/// the agent. A model's restatement may change the topic or the policy, never these.
+pub fn same_money(a: &Draft, b: &Draft) -> bool {
+    fn roles(d: &Draft) -> [Option<&Value>; 4] {
+        let (per, daily, total, dest) = keys_of(&d.policy_id);
+        [
+            d.params.get(per),
+            daily.and_then(|k| d.params.get(k)),
+            d.params.get(total),
+            d.params.get(dest),
+        ]
+    }
+    roles(a) == roles(b) && a.funding_zec == b.funding_zec && a.agent == b.agent
 }
 
 /// The note when the owner gives their own key as the agent's.
@@ -2023,6 +2055,57 @@ mod tests {
         let d3 = draft(&format!("agent {other}, top up 0.05"), Some(&d2), NOW);
         assert_eq!(d3.agent.as_deref(), Some(other.as_str()));
         assert_eq!(d3.funding_zec.as_deref(), Some("0.05"));
+    }
+
+    #[test]
+    fn two_agent_keys_in_one_message_change_nothing() {
+        let other = fresh_key();
+        // A new draft: neither key is taken.
+        let d = draft(
+            &format!("Swap up to 0.01 ZEC a day, agent {AGENT} or {other}"),
+            None,
+            NOW,
+        );
+        assert_eq!(d.agent, None);
+        assert!(d.notes.iter().any(|n| n == NOTE_ONE_KEY));
+        // A follow-up: the draft keeps its agent, whichever key comes last.
+        let d = draft(
+            &format!("Swap up to 0.01 ZEC a day, agent {AGENT}"),
+            None,
+            NOW,
+        );
+        let d2 = draft(&format!("use {other} instead of {AGENT}"), Some(&d), NOW);
+        assert_eq!(d2.agent.as_deref(), Some(AGENT));
+        assert!(d2.notes.iter().any(|n| n == NOTE_ONE_KEY));
+        assert!(!d2.conversation[3].text.contains("Agent key"));
+        // The same key twice is one key.
+        let d3 = draft(&format!("agent {other}, yes {other}"), Some(&d), NOW);
+        assert_eq!(d3.agent.as_deref(), Some(other.as_str()));
+        assert!(!d3.notes.iter().any(|n| n == NOTE_ONE_KEY));
+        // The note is about one message only.
+        let d4 = draft("Make it 0.1 in total", Some(&d2), NOW);
+        assert!(!d4.notes.iter().any(|n| n == NOTE_ONE_KEY));
+    }
+
+    #[test]
+    fn same_money_compares_amounts_by_role() {
+        let a = draft(
+            &format!("Pay vendors up to 0.005 each, agent {AGENT}"),
+            None,
+            NOW,
+        );
+        let mut b = a.clone();
+        assert!(same_money(&a, &b));
+        b.params.insert("topic".into(), json!("x"));
+        assert!(same_money(&a, &b));
+        b.funding_zec = Some("30".into());
+        assert!(!same_money(&a, &b));
+        let mut c = a.clone();
+        c.agent = None;
+        assert!(!same_money(&a, &c));
+        let z = draft("Swap up to 500000 zats a day", None, NOW);
+        let big = draft("Swap up to 500000 ZEC a day", None, NOW);
+        assert!(!same_money(&z, &big));
     }
 
     #[test]

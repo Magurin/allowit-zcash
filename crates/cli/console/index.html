@@ -2039,7 +2039,8 @@ function openReview(it) {
       fact("Network", networkName(), "plain"),
       fact("Wallet kind", CUSTODY[S.pick.custody].name, "plain"),
       paramRows(d.params).map((r) => fact(r.label, wfValue(r.value))),
-      fact("Agent public key", agentFact(agent)),
+      // The whole key, not a shortened one: the owner checks it before signing.
+      fact("Agent public key", agent ? el("span", { class: "mono", style: "overflow-wrap:anywhere;word-break:break-all" }, agent) : "—"),
       fact("Funding amount", funding ? funding + " ZEC" : "—")),
     el("details", { class: "code" },
       el("summary", { text: "Policy code", title: pol.hash }),
@@ -2271,7 +2272,9 @@ function fillConversation(it) {
     slots.turns.dataset.key = key;
     clear(slots.turns, turns.map((t) => {
       const mine = t.role === "owner";
-      return el("div", { class: "turn " + (mine ? "turn-user" : "turn-assistant") }, el("span", { class: "turn-who", text: mine ? "You" : "Allowit" }), el("div", { class: "turn-text" }, el("p", { text: t.text })));
+      // What the reader read in place of the owner's words (the console's model help), shown so the owner sees it.
+      const readAs = mine && typeof t.read_as === "string" && t.read_as ? el("p", { class: "small muted read-as", style: "font-size:12px;margin-top:4px", text: "Read as: " + t.read_as }) : null;
+      return el("div", { class: "turn " + (mine ? "turn-user" : "turn-assistant") }, el("span", { class: "turn-who", text: mine ? "You" : "Allowit" }), el("div", { class: "turn-text" }, el("p", { text: t.text }), readAs));
     }));
   }
   // A signed policy's change waits for the owner's signature.
