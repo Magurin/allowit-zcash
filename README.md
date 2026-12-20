@@ -95,7 +95,8 @@ ZIPs followed: 203 (expiry), 244 (digests), 302 (memo), 316 (unified addresses),
 **Network.** Zcash **Regtest** on a local Zebra 8.0.1 node for the full suites: no peers, blocks mined on demand.
 The **public testnet** ran scenarios 1–6 and 9 on Custody T on 2026-12-20 (Zebra 8.0.1 synced to the tip, test coins
 from a faucet): a paid report over HTTP 402, a vendor transfer, denied requests, a held request answered by the
-owner, pause and resume, a parameter update, and four single-key spends refused by the testnet's consensus
+owner, pause and resume, a parameter update, four single-key spends refused by the testnet's consensus, and the
+owner closing both wallets alone through the owner branch
 ([record with explorer links](docs/scenarios/2026-12-20-testnet.md); for example
 [the paid report](https://testnet.zcashexplorer.app/transactions/08b440c595cf65b2d5a8b1587d4932d9a2777a53bbc7d6ce52d30396b6a26e6d)).
 Custody Z is refused on the testnet (Orchard is exit-only there after NU6.3) and runs on Regtest only. No mainnet.
