@@ -11,7 +11,7 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use allowit_zcash::{address::TAddress, network, units};
+use allowit_zcash::{address::TAddress, keys::PubKey, network, units};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -37,6 +37,10 @@ pub struct Row {
 pub struct Message {
     pub role: String,
     pub text: String,
+    /// The restatement of an owner's message the reader read in its place (the console's
+    /// optional model help); none when the reader read the owner's words as written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_as: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -56,6 +60,13 @@ pub struct Draft {
     /// later revision is a change the owner has not signed yet.
     #[serde(default)]
     pub signed_revision: Option<u32>,
+    /// The agent's public key (compressed secp256k1, lowercase hex), as the owner gave it in the
+    /// conversation.
+    #[serde(default)]
+    pub agent: Option<String>,
+    /// The amount the owner means to fund the wallet with, a decimal ZEC string such as `0.01`.
+    #[serde(default)]
+    pub funding_zec: Option<String>,
 }
 
 // ----- the parser -----
@@ -349,6 +360,12 @@ struct Said {
     counts: Vec<String>,
     /// A whole number with no unit and nothing that makes it money.
     unmarked: Vec<String>,
+    /// The agent's public key, lowercase hex.
+    agent: Option<String>,
+    /// The funding amount, a decimal ZEC string; never a limit too.
+    funding_zec: Option<String>,
+    /// A funding amount of zero was given.
+    zero_funding: bool,
 }
 
 impl Said {
@@ -367,7 +384,10 @@ impl Said {
             && self.slippage_bps.is_none()
             && self.too_precise.is_empty()
             && self.counts.is_empty()
-            && self.unmarked.is_empty())
+            && self.unmarked.is_empty()
+            && self.agent.is_none()
+            && self.funding_zec.is_none()
+            && !self.zero_funding)
     }
 
     fn set_expiry(&mut self, at: u64, now: u64) {
@@ -599,6 +619,54 @@ fn date_at(toks: &[Tok], at: usize, now: u64) -> Option<(u64, usize)> {
     Some((time, k - at))
 }
 
+/// A compressed secp256k1 public key in hex (66 characters, `02` or `03` first), lowercased.
+fn agent_key(s: &str) -> Option<String> {
+    let low = s.to_ascii_lowercase();
+    (low.len() == 66
+        && (low.starts_with("02") || low.starts_with("03"))
+        && low.chars().all(|c| c.is_ascii_hexdigit())
+        && PubKey::from_hex(&low).is_ok())
+    .then_some(low)
+}
+
+const FUND_WORDS: &[&str] = &[
+    "fund",
+    "funds",
+    "funded",
+    "funding",
+    "fundit",
+    "allowance",
+    "deposit",
+    "deposits",
+    "deposited",
+    "depositing",
+    "topup",
+    "top-up",
+    "prefund",
+    "load",
+];
+
+/// A funding phrase right before the number at `at`: `fund 0.01`, `fund it with 0.02`,
+/// `allowance 0.01`, `deposit 0.01`, `top up 0.05`, `put in 0.01`.
+/// A limit word nearer the number than the funding word makes it a limit: `daily allowance 0.01`.
+fn funding_before(toks: &[Tok], at: usize) -> bool {
+    let words: Vec<&str> = before(toks, at, 4).map(|t| t.low.as_str()).collect();
+    for (n, w) in words.iter().enumerate() {
+        let next = words.get(n + 1).copied();
+        if FUND_WORDS.contains(w)
+            || (*w == "up" && next == Some("top"))
+            || (*w == "in" && next == Some("put"))
+        {
+            return true;
+        }
+        if DAY_WORDS.contains(w) || TOTAL_WORDS.contains(w) || PER_WORDS.contains(w) || *w == "per"
+        {
+            return false;
+        }
+    }
+    false
+}
+
 fn read(text: &str, now: u64) -> Said {
     let toks = tokenize(text);
     let low = text.to_lowercase();
@@ -610,6 +678,11 @@ fn read(text: &str, now: u64) -> Said {
     let mut i = 0;
     while i < toks.len() {
         let t = &toks[i];
+        if let Some(key) = agent_key(&t.raw) {
+            said.agent = Some(key);
+            i += 1;
+            continue;
+        }
         if let Some(valid) = t_address(&t.raw) {
             if !valid {
                 push_new(&mut said.bad_addresses, &t.raw);
@@ -687,6 +760,28 @@ fn read(text: &str, now: u64) -> Said {
         }
         let zat_unit = matches!(next, "zat" | "zats" | "zatoshi" | "zatoshis");
         let zec_unit = matches!(next, "zec" | "taz");
+        // A funding amount: what goes into the wallet, never a limit.
+        let unit_less_count = !zat_unit
+            && !zec_unit
+            && (COUNT_PLURALS.contains(&next) || COUNT_SINGULARS.contains(&next));
+        if funding_before(&toks, i) && !unit_less_count {
+            let unit_len = usize::from(zat_unit || zec_unit);
+            let after = i + 1 + unit_len;
+            if classify_after(&toks, after).is_none() {
+                let parsed = if zat_unit {
+                    t.low.parse::<u64>().ok()
+                } else {
+                    units::parse_zec(&t.low).ok()
+                };
+                match parsed {
+                    Some(0) => said.zero_funding = true,
+                    Some(z) => said.funding_zec = Some(units::format_zec(z)),
+                    None => said.too_precise.push(t.raw.clone()),
+                }
+                i = after;
+                continue;
+            }
+        }
         if !zat_unit && !zec_unit {
             let whole = !t.low.contains('.');
             let money = money_before(&toks, i);
@@ -962,6 +1057,82 @@ const NOTE_DEST: &str = "No address given";
 const NOTE_TOPIC: &str = "No topic given";
 const NOTE_EXPIRY: &str = "No end date given";
 
+/// The values a text gives: its numbers (written plainly: `.50` is `0.5`), every address and
+/// agent key, and every other long word with a digit, as written. A restatement of the owner's
+/// words may give only values the owner's words or the current draft give.
+pub fn values_in(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for t in tokenize(text) {
+        if let Some(k) = agent_key(&t.raw) {
+            out.push(k);
+        } else if is_address(&t.raw)
+            || (t.raw.chars().count() >= 20 && t.raw.chars().any(|c| c.is_ascii_digit()))
+        {
+            out.push(t.raw.clone());
+        } else {
+            for piece in t.low.split(|c: char| !(c.is_ascii_digit() || c == '.')) {
+                let piece = piece.trim_end_matches('.');
+                if !piece.chars().any(|c| c.is_ascii_digit()) {
+                    continue;
+                }
+                out.push(if is_number(piece) {
+                    plain_number(piece)
+                } else {
+                    piece.to_string()
+                });
+            }
+        }
+    }
+    out
+}
+
+/// A decimal number without leading or trailing zeros: `007.50` is `7.5`, `.5` is `0.5`.
+fn plain_number(s: &str) -> String {
+    let (int, frac) = s.split_once('.').unwrap_or((s, ""));
+    let int = match int.trim_start_matches('0') {
+        "" => "0",
+        i => i,
+    };
+    match frac.trim_end_matches('0') {
+        "" => int.to_string(),
+        f => format!("{int}.{f}"),
+    }
+}
+
+/// The draft in one line, as the model that restates a follow-up sees it: its kind, its rows,
+/// its agent key and its funding.
+pub fn summary(d: &Draft) -> String {
+    let mut parts = vec![format!("a policy for {}", policy_words(&d.policy_id))];
+    for r in workflow(&d.policy_id, &d.params) {
+        let v = match &r.value {
+            Value::String(s) => s.clone(),
+            Value::Array(l) => and_list(
+                &l.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect::<Vec<_>>(),
+            ),
+            other => other.to_string(),
+        };
+        parts.push(format!("{}: {v}", r.label));
+    }
+    if let Some(k) = &d.agent {
+        parts.push(format!("agent key {k}"));
+    }
+    if let Some(f) = &d.funding_zec {
+        parts.push(format!("fund {f} ZEC"));
+    }
+    parts.join("; ")
+}
+
+/// Puts the owner's own words back as the draft's last owner message, and the restatement the
+/// reader read in their place beside them.
+pub fn keep_owner_words(d: &mut Draft, original: &str, read_as: &str) {
+    if let Some(m) = d.conversation.iter_mut().rev().find(|m| m.role == "owner") {
+        m.text = original.trim().to_string();
+        m.read_as = (read_as.trim() != m.text).then(|| read_as.trim().to_string());
+    }
+}
+
 /// A new draft from the owner's text, or the next revision of `previous` from a follow-up; none
 /// when the text says nothing the parser reads.
 pub fn draft_from_text(text: &str, previous: Option<&Draft>) -> Option<Draft> {
@@ -991,11 +1162,12 @@ pub fn draft_at(text: &str, previous: Option<&Draft>, now: u64) -> Option<Draft>
             // or removed stays corrected or removed.
             let mut acc: Option<Draft> = None;
             for m in prev.conversation.iter().filter(|m| m.role == "owner") {
-                acc = Some(step(&m.text, acc.as_ref(), now, n, Vec::new()));
+                let said = m.read_as.as_deref().unwrap_or(&m.text);
+                acc = Some(step(said, acc.as_ref(), now, n, Vec::new()));
             }
             let switched = format!("Switched to {}.", policy_words(n));
             let d = step(text, acc.as_ref(), now, n, vec![switched]);
-            Some(adopt(d, prev, text))
+            Some(adopt(d, prev, text, now))
         }
         Some(n) => {
             let hint = if signed {
@@ -1021,7 +1193,7 @@ pub fn draft_at(text: &str, previous: Option<&Draft>, now: u64) -> Option<Draft>
 }
 
 /// A draft replayed for another policy, made the next revision of `prev`.
-fn adopt(mut d: Draft, prev: &Draft, text: &str) -> Draft {
+fn adopt(mut d: Draft, prev: &Draft, text: &str, now: u64) -> Draft {
     d.id = prev.id.clone();
     d.revision = prev.revision + 1;
     d.created_at = prev.created_at.clone();
@@ -1031,10 +1203,16 @@ fn adopt(mut d: Draft, prev: &Draft, text: &str) -> Draft {
     conversation.push(Message {
         role: "owner".into(),
         text: text.to_string(),
+        read_as: None,
     });
     conversation.push(Message {
         role: "allowit".into(),
-        text: reply(&d.policy_id, &d.params, true),
+        text: format!(
+            "{}{}",
+            reply(&d.policy_id, &d.params, true),
+            mentions(&read(text, now), d.agent.as_deref())
+        ),
+        read_as: None,
     });
     d.conversation = conversation;
     d
@@ -1287,6 +1465,28 @@ fn step(text: &str, previous: Option<&Draft>, now: u64, policy: &str, extra: Vec
         params.insert("max_slippage_bps".into(), json!(bps));
     }
 
+    // The agent's key and the funding: a follow-up keeps them unless it gives new ones. A signed
+    // policy keeps its agent.
+    let prev_agent = previous.and_then(|p| p.agent.clone());
+    let signed = previous.is_some_and(|p| p.wallet.is_some());
+    let agent = match (&said.agent, signed) {
+        (Some(k), true) if prev_agent.as_deref() != Some(k.as_str()) => {
+            fresh.push(
+                "A signed policy keeps its agent: start a new policy for another agent.".into(),
+            );
+            prev_agent
+        }
+        (Some(k), _) => Some(k.clone()),
+        (None, _) => prev_agent,
+    };
+    let funding_zec = said
+        .funding_zec
+        .clone()
+        .or_else(|| previous.and_then(|p| p.funding_zec.clone()));
+    if said.zero_funding {
+        fresh.push("A funding amount must be above 0 ZEC: ignored.".into());
+    }
+
     // Notes about an earlier message's wording do not carry over; assumptions do.
     notes.retain(|n| {
         [
@@ -1303,15 +1503,21 @@ fn step(text: &str, previous: Option<&Draft>, now: u64, policy: &str, extra: Vec
     notes.extend(fresh);
 
     let stamp = rfc3339(now);
-    let reply = reply(policy, &params, previous.is_some());
+    let reply = format!(
+        "{}{}",
+        reply(policy, &params, previous.is_some()),
+        mentions(&said, agent.as_deref())
+    );
     let mut conversation = previous.map(|p| p.conversation.clone()).unwrap_or_default();
     conversation.push(Message {
         role: "owner".into(),
         text: text.to_string(),
+        read_as: None,
     });
     conversation.push(Message {
         role: "allowit".into(),
         text: reply,
+        read_as: None,
     });
     Draft {
         id: previous
@@ -1328,6 +1534,51 @@ fn step(text: &str, previous: Option<&Draft>, now: u64, policy: &str, extra: Vec
         conversation,
         wallet: previous.and_then(|p| p.wallet.clone()),
         signed_revision: previous.and_then(|p| p.signed_revision),
+        agent,
+        funding_zec,
+    }
+}
+
+/// The sentence of a reply that notes the agent's key.
+fn agent_sentence(key: &str) -> String {
+    format!(
+        " Agent key {}…{} noted.",
+        &key[..4.min(key.len())],
+        &key[key.len().saturating_sub(2)..]
+    )
+}
+
+/// What a reply adds for the agent's key and the funding given in this message: the key only
+/// when the draft took it.
+fn mentions(said: &Said, agent: Option<&str>) -> String {
+    let mut out = String::new();
+    if let Some(k) = said.agent.as_deref().filter(|k| agent == Some(*k)) {
+        out.push_str(&agent_sentence(k));
+    }
+    if let Some(f) = &said.funding_zec {
+        out.push_str(&format!(" Funding: {f} ZEC."));
+    }
+    out
+}
+
+/// The note when the owner gives their own key as the agent's.
+pub const NOTE_OWN_KEY: &str = "That is your own key, not the agent's.";
+
+/// Refuses `own` (the owner's key, hex) as the draft's agent: the agent goes back to
+/// `previous` (none when that is the owner's key too), the reply stops noting it, and when
+/// `text` (this message) gives the key a note says why.
+pub fn refuse_agent(d: &mut Draft, own: &str, previous: Option<&str>, text: &str) {
+    let own = own.to_ascii_lowercase();
+    if d.agent.as_deref() != Some(own.as_str()) {
+        return;
+    }
+    d.agent = previous.map(str::to_ascii_lowercase).filter(|k| *k != own);
+    let sentence = agent_sentence(&own);
+    if let Some(m) = d.conversation.last_mut().filter(|m| m.role == "allowit") {
+        m.text = m.text.replace(&sentence, "");
+    }
+    if text.to_ascii_lowercase().contains(&own) && !d.notes.iter().any(|n| n == NOTE_OWN_KEY) {
+        d.notes.push(NOTE_OWN_KEY.into());
     }
 }
 
@@ -1674,6 +1925,165 @@ mod tests {
     /// A second valid regtest address, for the tests of lists.
     fn other_address() -> String {
         TAddress::P2pkh([7u8; 20]).encode(&network::REGTEST)
+    }
+
+    const AGENT: &str = "027b1bb2e26f695993ff58f2c4bba0ac10e17e655a915ed1794239d873314a2c2d";
+
+    #[test]
+    fn the_agent_key_is_found_anywhere() {
+        let d = draft(
+            &format!(
+                "Swap up to 0.01 ZEC a day. The agent is {}.",
+                AGENT.to_uppercase()
+            ),
+            None,
+            NOW,
+        );
+        assert_eq!(d.agent.as_deref(), Some(AGENT));
+        assert_eq!(d.funding_zec, None);
+        assert!(
+            d.conversation[1]
+                .text
+                .ends_with(" Agent key 027b…2d noted.")
+        );
+        // A key alone starts a draft; a string that is not a key is no key.
+        let d = draft(&format!("agent {AGENT}"), None, NOW);
+        assert_eq!(d.agent.as_deref(), Some(AGENT));
+        let not_a_key = format!("04{}", &AGENT[2..]);
+        assert_eq!(agent_key(&not_a_key), None);
+        assert_eq!(agent_key(&AGENT[..64]), None);
+    }
+
+    #[test]
+    fn key_limits_and_funding_in_one_sentence() {
+        let d = draft(
+            &format!(
+                "Buy research reports up to 0.002 each from {SELLER}, agent key {AGENT}, fund 0.01"
+            ),
+            None,
+            NOW,
+        );
+        assert_eq!(d.policy_id, "reports");
+        assert_eq!(d.agent.as_deref(), Some(AGENT));
+        assert_eq!(d.funding_zec.as_deref(), Some("0.01"));
+        assert_eq!(d.params["report_limit"], 200_000);
+        assert_eq!(d.params["evidence_sellers"], json!([SELLER]));
+        let reply = &d.conversation[1].text;
+        assert!(
+            reply.ends_with(" Agent key 027b…2d noted. Funding: 0.01 ZEC."),
+            "{reply}"
+        );
+    }
+
+    #[test]
+    fn funding_never_becomes_a_limit() {
+        for (text, fund) in [
+            (
+                "Pay vendors up to 0.005 each, fund it with 0.02 ZEC",
+                "0.02",
+            ),
+            ("Pay vendors up to 0.005 each and top up 0.05", "0.05"),
+            ("Pay vendors up to 0.005 each, put in 0.01", "0.01"),
+            ("Pay vendors up to 0.005 each, deposit 0.01", "0.01"),
+            ("Pay vendors up to 0.005 each; allowance 0.01", "0.01"),
+        ] {
+            let d = draft(text, None, NOW);
+            assert_eq!(d.funding_zec.as_deref(), Some(fund), "{text}");
+            let base = draft("Pay vendors up to 0.005 each", None, NOW);
+            assert_eq!(d.params, base.params, "{text}");
+            assert_eq!(d.params["payment_limit"], 500_000, "{text}");
+        }
+        // Funding alone is a message the parser reads; it changes no limit.
+        let d = draft("Pay vendors up to 0.005 each", None, NOW);
+        let d2 = draft("fund 0.03", Some(&d), NOW);
+        assert_eq!(d2.params, d.params);
+        assert_eq!(d2.funding_zec.as_deref(), Some("0.03"));
+        assert!(d2.conversation[3].text.ends_with(" Funding: 0.03 ZEC."));
+        // Zero and too precise amounts are not funding.
+        let d3 = draft("fund 0", Some(&d), NOW);
+        assert_eq!(d3.funding_zec, None);
+        let d4 = draft("fund 0.000000001", Some(&d), NOW);
+        assert_eq!(d4.funding_zec, None);
+        assert_eq!(d4.params, d.params);
+    }
+
+    #[test]
+    fn a_follow_up_keeps_the_agent_and_the_funding() {
+        let d = draft(
+            &format!("Swap up to 0.01 ZEC a day, agent {AGENT}, fund 0.02"),
+            None,
+            NOW,
+        );
+        let d2 = draft("Make it 0.1 in total", Some(&d), NOW);
+        assert_eq!(d2.agent.as_deref(), Some(AGENT));
+        assert_eq!(d2.funding_zec.as_deref(), Some("0.02"));
+        assert!(!d2.conversation[3].text.contains("Agent key"));
+        assert!(!d2.conversation[3].text.contains("Funding"));
+        let other = fresh_key();
+        let d3 = draft(&format!("agent {other}, top up 0.05"), Some(&d2), NOW);
+        assert_eq!(d3.agent.as_deref(), Some(other.as_str()));
+        assert_eq!(d3.funding_zec.as_deref(), Some("0.05"));
+    }
+
+    #[test]
+    fn a_policy_switch_keeps_the_agent_and_the_funding() {
+        let d = draft(
+            &format!("Pay vendors up to 0.005 each, agent {AGENT}"),
+            None,
+            NOW,
+        );
+        let d2 = draft("fund 0.01", Some(&d), NOW);
+        let d3 = draft("Switch to swaps instead", Some(&d2), NOW);
+        assert_eq!(d3.policy_id, "swaps");
+        assert_eq!(d3.agent.as_deref(), Some(AGENT));
+        assert_eq!(d3.funding_zec.as_deref(), Some("0.01"));
+    }
+
+    #[test]
+    fn a_signed_draft_keeps_its_agent_but_takes_a_top_up() {
+        let mut d = draft(
+            &format!("Pay vendors up to 0.005 each, agent {AGENT}"),
+            None,
+            NOW,
+        );
+        d.wallet = Some(SELLER.into());
+        d.signed_revision = Some(d.revision);
+        let other = fresh_key();
+        let d2 = draft(&format!("agent {other}, top up 0.05"), Some(&d), NOW);
+        assert_eq!(d2.agent.as_deref(), Some(AGENT));
+        assert_eq!(d2.funding_zec.as_deref(), Some("0.05"));
+        assert!(d2.notes.iter().any(|n| n.contains("keeps its agent")));
+        assert!(!d2.conversation[3].text.contains("Agent key"));
+    }
+
+    /// A fresh valid compressed key, hex.
+    fn fresh_key() -> String {
+        allowit_zcash::keys::KeyPair::generate().public().to_hex()
+    }
+
+    #[test]
+    fn the_owners_key_is_refused_with_a_note() {
+        let mut d = draft(
+            &format!("Swap up to 0.01 ZEC a day, agent {AGENT}"),
+            None,
+            NOW,
+        );
+        let text = format!("agent {AGENT}");
+        refuse_agent(&mut d, AGENT, None, &text);
+        assert_eq!(d.agent, None);
+        assert!(d.notes.iter().any(|n| n == NOTE_OWN_KEY));
+        assert!(!d.conversation[1].text.contains("Agent key"));
+    }
+
+    #[test]
+    fn old_drafts_load_without_agent_or_funding() {
+        let d = draft("Swap up to 0.01 ZEC a day", None, NOW);
+        let mut v = serde_json::to_value(&d).unwrap();
+        let o = v.as_object_mut().unwrap();
+        o.remove("agent");
+        o.remove("funding_zec");
+        let back: Draft = serde_json::from_value(v).unwrap();
+        assert_eq!(back, d);
     }
 
     #[test]

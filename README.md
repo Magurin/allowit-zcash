@@ -241,7 +241,7 @@ $seller = (Invoke-RestMethod http://127.0.0.1:8402/catalog)[0].pay_to
 & $azc swap --agent agent --wallet <swaps wallet> --amount 0.01 --asset-out nep141:usdc-sol --min-out 390000 --recipient <solana address> --mine
 & $azc wallet pause <wallet> --owner owner
 & $azc wallet close <wallet> --owner owner --mine
-& $azc console --owner owner                       # the owner console on http://127.0.0.1:8403
+& $azc console --owner owner                       # landing on http://127.0.0.1:8403, the console at /app
 ```
 
 The same path in the browser: start the services, make an owner key (`& $azc keys new owner`) and open the console.
@@ -273,6 +273,9 @@ report, a denied payment, pause, resume, withdraw and close, each transaction on
 ([record](docs/demo/testnet-console-2026-12-20.md)). The Allowit-style console then ran the same path from plain
 words on the testnet: a draft from one sentence, signed, funded with 0.01 TAZ, its topic changed in the conversation
 and signed again, and the agent's paid report (txid `85ff0146831b80bbeda6b4bc273bfda5138d71788e4b8f9bb6b813721bf7b9e4`).
+A second run gave the agent's key and the allowance in the same sentence ("…agent key 027b…, fund 0.005"): Sign and
+fund, the QR code, the deposit, Agent access, and the paid report
+(txid `f6361f0241baa0152c843cd4a85c903a31b06b352b36ca889474da3f36e8b1c2`).
 
 The owner's steps (test coins, the node's sync, the run) are in [the testnet report](docs/spikes/testnet.md#what-the-owner-does).
 In short:
@@ -345,7 +348,10 @@ set ([spike S2](docs/spikes/S2-custody-z.md)).
   [security model](docs/security.md#handing-the-agent-its-key-share-custody-z)).
 - The owner's words become a policy through a fixed, rule-based reader (amounts, limits, addresses, topic, end
   date), not a language model; text it cannot read gets a request to rephrase, and every value is shown before
-  signing.
+  signing. Optionally a model first restates the owner's words for that reader: with `OVERPAY_TOKEN` through
+  Overpay (credits loadable in ZEC), else with `GEMINI_API_KEY` directly at Google. The owner's text then leaves
+  the machine; a restatement with an address, key or number the owner did not give is dropped, and the reader
+  still checks every value.
 - Every key is a plain hex file under `localnet/data/`. Test keys only; never use a mainnet key.
 
 ## 7. Existing work & AI assistance

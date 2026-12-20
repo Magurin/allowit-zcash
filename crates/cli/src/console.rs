@@ -33,6 +33,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 
 use crate::drafts::{self, Draft, DraftStore, draft_from_text};
+use crate::gemini;
 use crate::{
     AgentShareTo, ChosenPolicy, HostClient, HostRefusal, Keystore, PolicyChanged, answer,
     change_config, create_wallet_with_params, create_z_wallet_with_params, fund, fund_shielded,
@@ -41,6 +42,9 @@ use crate::{
 };
 
 const PAGE: &str = include_str!("../console/index.html");
+
+/// The landing page, after the Allowit website: its calls to action open the console at `/app`.
+const LANDING: &str = include_str!("../console/landing.html");
 
 /// The page carries its script and style inline; it loads only its fonts from the console.
 const CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; \
@@ -281,6 +285,9 @@ struct App {
     session: Mutex<Option<HostClient>>,
     /// The owner's policy drafts, kept in `drafts.json` in the key store.
     drafts: Mutex<DraftStore>,
+    /// The model that restates the owner's words for the reader (Overpay or Gemini), when the
+    /// environment names one.
+    model: Option<Arc<dyn gemini::Model>>,
 }
 
 /// An owner-only read of the host (`/held`, `/wallets`, `/wallets/{address}`, `/requests/{id}`,
@@ -376,7 +383,8 @@ fn owned_profile(app: &App, wallet: &str) -> Result<Profile> {
 
 fn router(app: Shared) -> Router {
     Router::new()
-        .route("/", get(page))
+        .route("/", get(landing))
+        .route("/app", get(page))
         .route("/fonts/{name}", get(font))
         .route("/api/{*path}", get(proxy))
         .route("/owner", get(owner_info))
@@ -420,13 +428,21 @@ async fn guard(State(app): State<Shared>, req: Request, next: Next) -> Response 
 }
 
 async fn page() -> Response {
+    html(PAGE)
+}
+
+async fn landing() -> Response {
+    html(LANDING)
+}
+
+fn html(body: &'static str) -> Response {
     (
         [
             (header::CONTENT_SECURITY_POLICY, CSP),
             (header::X_FRAME_OPTIONS, "DENY"),
             (header::REFERRER_POLICY, "no-referrer"),
         ],
-        Html(PAGE),
+        Html(body),
     )
         .into_response()
 }
@@ -1146,6 +1162,29 @@ async fn with_drafts<T: Send + 'static>(
     .await
 }
 
+/// The owner's message restated by the console's model for the reader, off the async threads;
+/// none without a model or when its restatement is refused (`gemini::restate` logs why).
+async fn restated(app: &Shared, text: &str, current: Option<Draft>) -> Option<String> {
+    let model = app.model.clone()?;
+    let text = text.to_string();
+    tokio::task::spawn_blocking(move || gemini::restate(&*model, &text, current.as_ref()))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// The draft the reader makes of the owner's `text`, reading the model's restatement first when
+/// there is one; the conversation keeps the owner's own words.
+fn read_owner(text: &str, restated: Option<&str>, previous: Option<&Draft>) -> Option<Draft> {
+    if let Some(r) = restated
+        && let Some(mut d) = draft_from_text(r, previous)
+    {
+        drafts::keep_owner_words(&mut d, text, r);
+        return Some(d);
+    }
+    draft_from_text(text, previous)
+}
+
 fn draft_json(d: Draft) -> Json<Value> {
     Json(json!({ "draft": d }))
 }
@@ -1157,6 +1196,8 @@ async fn list_drafts(State(app): State<Shared>) -> Result<Json<Value>, ConsoleEr
 
 async fn new_draft(State(app): State<Shared>, b: Bytes) -> Result<Json<Value>, ConsoleError> {
     let text = draft_text(&b)?;
+    let own = app.owner.public().to_hex();
+    let restated = restated(&app, &text, None).await;
     let d = with_drafts(&app, move |s| {
         if s.unsigned_len() >= drafts::MAX_DRAFTS {
             return Err(refuse(
@@ -1168,7 +1209,8 @@ async fn new_draft(State(app): State<Shared>, b: Bytes) -> Result<Json<Value>, C
                 ),
             ));
         }
-        let d = draft_from_text(&text, None).ok_or_else(not_understood)?;
+        let mut d = read_owner(&text, restated.as_deref(), None).ok_or_else(not_understood)?;
+        drafts::refuse_agent(&mut d, &own, None, &text);
         s.put(d.clone())?;
         Ok(d)
     })
@@ -1210,6 +1252,15 @@ async fn draft_message(
         }
         None => None,
     };
+    let own = app.owner.public().to_hex();
+    // The model sees the draft the reader starts from.
+    let mut basis = prev.clone();
+    if let Some(p) = current.clone()
+        && !change_pending(&prev)
+    {
+        basis.params = p;
+    }
+    let restated = restated(&app, &text, Some(basis)).await;
     let d = with_drafts(&app, move |s| {
         let mut prev = s.get(&id).cloned().ok_or_else(no_draft)?;
         // An unsigned proposal is still pending: the next message changes the proposal, so its
@@ -1219,7 +1270,10 @@ async fn draft_message(
         {
             prev.params = p;
         }
-        let d = draft_from_text(&text, Some(&prev)).ok_or_else(not_understood)?;
+        let mut d =
+            read_owner(&text, restated.as_deref(), Some(&prev)).ok_or_else(not_understood)?;
+        // The owner's own key is never the agent's.
+        drafts::refuse_agent(&mut d, &own, prev.agent.as_deref(), &text);
         s.put(d.clone())?;
         Ok(d)
     })
@@ -1571,7 +1625,14 @@ pub async fn serve(
         owner_lock: Mutex::new(()),
         session: Mutex::new(None),
         drafts: Mutex::new(drafts),
+        model: gemini::from_env(),
     });
+    if let Some(m) = &app.model {
+        println!(
+            "owner's words are restated by {} before the reader reads them",
+            m.name()
+        );
+    }
     println!("owner console on http://{bound}/ for owner key {pk}; Ctrl+C stops it");
     axum::serve(listener, router(app))
         .with_graceful_shutdown(async {
@@ -1807,6 +1868,7 @@ mod tests {
                 )
                 .unwrap(),
             ),
+            model: None,
         });
         (app, owner)
     }
@@ -1833,7 +1895,10 @@ mod tests {
     #[tokio::test]
     async fn router_serves_the_page_and_guards_the_rest() {
         let (app, _) = test_app();
-        let (s, h, v) = send(&app, req("GET", "/").body(Body::empty()).unwrap()).await;
+        let (s, _, v) = send(&app, req("GET", "/").body(Body::empty()).unwrap()).await;
+        assert_eq!(s, StatusCode::OK);
+        assert!(v.as_str().unwrap().contains("href=\"/app\""));
+        let (s, h, v) = send(&app, req("GET", "/app").body(Body::empty()).unwrap()).await;
         assert_eq!(s, StatusCode::OK);
         assert!(
             h[header::CONTENT_SECURITY_POLICY]
@@ -1987,6 +2052,7 @@ mod tests {
             owner_lock: Mutex::new(()),
             session: Mutex::new(None),
             drafts: Mutex::new(drafts),
+            model: None,
         });
         (app, owner)
     }
@@ -2568,6 +2634,7 @@ mod tests {
             owner_lock: Mutex::new(()),
             session: Mutex::new(None),
             drafts: Mutex::new(DraftStore::load(&keys.dir).unwrap()),
+            model: None,
         });
 
         let (s, _, setup) = send(&app, get("/owner/setup")).await;
@@ -2731,6 +2798,144 @@ mod tests {
             b"kept"
         );
         let _ = std::fs::remove_dir_all(keys.dir.parent().unwrap());
+    }
+
+    /// The owner's own key is refused as the agent's, in a new draft and in a follow-up; the
+    /// agent's key given earlier stays.
+    #[tokio::test]
+    async fn the_owners_own_key_is_not_the_agents() {
+        let keys = temp_store("drafts-own");
+        let (app, owner) = test_app_in(keys.clone());
+        let own = owner.public().to_hex();
+        let text = format!(
+            "Swap up to 0.01 ZEC a day, agent key {}",
+            own.to_uppercase()
+        );
+        let (s, _, v) = send(&app, post_json("/owner/drafts", &text_body(&text))).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        let d = v["draft"].clone();
+        assert_eq!(d["agent"], Value::Null);
+        assert!(
+            d["notes"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(drafts::NOTE_OWN_KEY)),
+            "{d}"
+        );
+        assert!(
+            !d["conversation"][1]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Agent key")
+        );
+        let id = d["id"].as_str().unwrap().to_string();
+
+        let agent = KeyPair::generate().public().to_hex();
+        let msg = |t: String| post_json(&format!("/owner/drafts/{id}/messages"), &text_body(&t));
+        let (_, _, v) = send(&app, msg(format!("The agent is {agent}"))).await;
+        assert_eq!(v["draft"]["agent"], json!(agent), "{v}");
+        let (_, _, v) = send(&app, msg(format!("Use {own} as the agent, fund 0.01"))).await;
+        let d = v["draft"].clone();
+        assert_eq!(d["agent"], json!(agent), "{d}");
+        assert_eq!(d["funding_zec"], "0.01");
+        assert!(
+            d["notes"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(drafts::NOTE_OWN_KEY))
+        );
+        let _ = std::fs::remove_dir_all(keys.dir.parent().unwrap());
+    }
+
+    /// A model whose answer is a function of its input; no network.
+    struct Says(fn(&str) -> Result<String>);
+
+    impl gemini::Model for Says {
+        fn name(&self) -> String {
+            "test model".into()
+        }
+        fn ask(&self, _: &str, input: &str) -> Result<String> {
+            (self.0)(input)
+        }
+    }
+
+    fn with_model(app: Shared, m: Says) -> Shared {
+        let mut a = Arc::try_unwrap(app)
+            .ok()
+            .expect("one owner of the test app");
+        a.model = Some(Arc::new(m));
+        Arc::new(a)
+    }
+
+    /// The reader reads the model's restatement; the conversation keeps the owner's words; a
+    /// follow-up may name the draft's own address.
+    #[tokio::test]
+    async fn the_models_restatement_is_read_and_the_owners_words_kept() {
+        let (app, _) = test_app_in(temp_store("model-ok"));
+        let app = with_model(
+            app,
+            Says(|input| {
+                let s = if input.contains("Current policy") {
+                    format!("Remove {SELLER}.")
+                } else {
+                    format!(
+                        "Buy research reports about vault risk, at most 0.002 ZEC per payment, only from {SELLER}."
+                    )
+                };
+                Ok(json!({ "sentence": s }).to_string())
+            }),
+        );
+        let owner = format!("vault risk research for my bot, .002 tops, seller {SELLER} please");
+        let (s, _, v) = send(&app, post_json("/owner/drafts", &text_body(&owner))).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        let d = &v["draft"];
+        assert_eq!(d["policy_id"], "reports");
+        assert_eq!(d["params"]["topic"], "vault risk");
+        assert_eq!(d["params"]["report_limit"], 200_000);
+        assert_eq!(d["params"]["evidence_sellers"], json!([SELLER]));
+        assert_eq!(d["conversation"][0]["text"], owner.as_str());
+        assert!(
+            d["conversation"][0]["read_as"]
+                .as_str()
+                .unwrap()
+                .starts_with("Buy research")
+        );
+        let id = d["id"].as_str().unwrap();
+        let (s, _, v) = send(
+            &app,
+            post_json(
+                &format!("/owner/drafts/{id}/messages"),
+                &text_body("drop that seller"),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(v["draft"]["params"]["evidence_sellers"], json!([]));
+        assert_eq!(v["draft"]["conversation"][2]["text"], "drop that seller");
+    }
+
+    /// A failing model, or one that invents a value, leaves the owner's words to the reader;
+    /// words the reader cannot read are still refused.
+    #[tokio::test]
+    async fn a_failing_or_inventing_model_falls_back_to_the_owners_words() {
+        let (app, _) = test_app_in(temp_store("model-err"));
+        let app = with_model(app, Says(|_| Err(anyhow!("timeout: global"))));
+        let (s, _, v) = send(&app, post_json("/owner/drafts", &text_body(EXAMPLES[2]))).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(v["draft"]["policy_id"], "swaps");
+        assert_eq!(v["draft"]["conversation"][0]["read_as"], Value::Null);
+        let (s, _, v) = send(&app, post_json("/owner/drafts", &text_body("hi"))).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
+
+        let (app, _) = test_app_in(temp_store("model-forge"));
+        let app = with_model(
+            app,
+            Says(|_| Ok(r#"{"sentence": "Swap ZEC, 5 ZEC a day."}"#.into())),
+        );
+        let (s, _, v) = send(&app, post_json("/owner/drafts", &text_body(EXAMPLES[2]))).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(v["draft"]["params"]["daily_spending_limit"], 1_000_000);
+        assert_eq!(v["draft"]["conversation"][0]["read_as"], Value::Null);
     }
 
     #[tokio::test]
@@ -2959,6 +3164,7 @@ mod tests {
             owner_lock: Mutex::new(()),
             session: Mutex::new(None),
             drafts: Mutex::new(DraftStore::load(&keys.dir).unwrap()),
+            model: None,
         });
         let (s, _, a) = send(&app, post_json("/owner/agents", r#"{"name":"agent"}"#)).await;
         assert_eq!(s, StatusCode::OK, "{a}");

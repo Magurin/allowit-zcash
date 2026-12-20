@@ -579,10 +579,7 @@
   .workflow-notes li { display: flex; gap: 6px; font-size: 12px; line-height: 1.5; color: var(--muted); }
   .workflow-notes svg { margin-top: 2px; }
   .code-head { display: flex; align-items: center; justify-content: space-between; margin: 4px 0 8px; color: var(--muted); font-size: 14px; }
-  .code-sha { margin-top: 10px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
-  .code-sha .mono { font-size: 11px; }
-  .code-sha .ok { color: var(--ready-status); }
-  .code-sha .bad { color: var(--red-text); }
+  .code-bad { margin-top: 10px; font-size: 13px; color: var(--red-text); }
   .policy .well { max-height: 520px; }
 
   /* Certificate: the aperture, the allocation figure, name and status (app: styles.css "Aperture") */
@@ -620,9 +617,66 @@
   .state-closed { border-radius: 1px; }
   .state-draft, .state-paused { background: transparent; border: 1px solid var(--muted); }
 
-  /* Review and sign, agent key, custody */
-  .agent-pick { display: grid; gap: 10px; margin-top: 4px; }
-  .agent-pick .details-quiet { margin-top: 2px; }
+  /* Review and sign: the setup rail (app: policy/spending-setup.css) */
+  .native-setup-intro { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+  .native-setup-intro p { margin: 0; }
+  .native-network { white-space: nowrap; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+  .native-setup-steps { display: flex; gap: 10px; padding: 0 0 18px; margin: 0 0 20px; list-style: none; border-bottom: 1px solid var(--rule); font-size: 13px; color: var(--muted); }
+  .native-setup-steps li { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .native-setup-steps li:not(:last-child) { flex: 1 1 0; }
+  .native-setup-steps li:not(:last-child)::after { content: ''; flex: 1 1 16px; min-width: 16px; height: 2px; border-radius: 2px; background: linear-gradient(var(--ink), var(--ink)) left / 0% 100% no-repeat, var(--rule); transition: background-size .5s cubic-bezier(.2,.7,.2,1); }
+  .native-setup-steps li[data-state='done']::after { background-size: 100% 100%; }
+  .native-setup-steps li[data-state='current']::after { background-image: linear-gradient(90deg, var(--trace), color-mix(in srgb, var(--trace) 0%, transparent)); background-size: 45% 100%; }
+  .native-setup-steps span { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; border-radius: 50%; border: 1.5px solid var(--rule); font-family: var(--mono); font-size: 11px; transition: background-color .3s, border-color .3s, color .3s; }
+  .native-setup-steps b { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .native-setup-steps li[data-state='done'], .native-setup-steps li[data-state='current'] { color: var(--ink); }
+  .native-setup-steps li[data-state='done'] span { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
+  .native-setup-steps li[data-state='current'] b { font-weight: 600; }
+  .native-setup-steps li[data-state='current'] span { border-color: var(--trace); color: var(--red-text); font-weight: 600; box-shadow: 0 0 0 4px color-mix(in srgb, var(--trace) 12%, transparent); }
+  @media (prefers-reduced-motion: no-preference) {
+    .native-setup-steps li[data-state='current'] span::after { content: ''; position: absolute; inset: -1.5px; border-radius: 50%; border: 1.5px solid var(--trace); animation: native-step-pulse 2.4s ease-out infinite; }
+  }
+  @keyframes native-step-pulse { from { opacity: .55; transform: scale(1); } 70%, to { opacity: 0; transform: scale(1.75); } }
+  @media (prefers-reduced-motion: reduce) { .native-setup-steps li::after, .native-setup-steps span { transition: none; } }
+  @media (forced-colors: active) { .native-setup-steps li[data-state='current'] span { border-color: Highlight; } }
+  .contract-funding .facts { margin: 0; }
+  .contract-funding .btn-row { margin-top: 16px; }
+  .setup-kind { display: grid; gap: 6px; margin-top: 16px; max-width: 320px; }
+  .setup-kind > span { font-size: 14px; font-weight: 500; }
+  @media (max-width: 540px) {
+    .native-setup-intro { flex-direction: column; gap: 5px; }
+    .native-setup-steps li { flex-direction: column; align-items: flex-start; gap: 8px; position: relative; }
+    .native-setup-steps li:not(:last-child)::after { position: absolute; top: 11px; left: 34px; right: 0; }
+    .native-setup-steps b { white-space: normal; font-size: 12px; line-height: 1.3; }
+  }
+
+  /* Single-choice list in place of a native select (app: ListSelect.tsx, styles.css) */
+  .list-select { position: relative; min-width: 0; }
+  .list-select-trigger { display: flex; align-items: center; gap: 12px; width: 100%; min-height: var(--control); padding: 6px 14px 6px 12px; border: 1px solid var(--rule-strong); border-radius: 999px; background: var(--field); color: var(--ink); font: inherit; font-weight: 500; text-align: left; cursor: pointer; }
+  .list-select-value { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; gap: 8px; white-space: nowrap; overflow: hidden; }
+  .list-select-value .list-select-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .list-select-value .list-select-detail { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .list-select-detail { color: var(--muted); font: 400 12px/1.4 var(--mono); }
+  .list-select-trigger::after { content: ''; flex: none; width: 6px; height: 6px; margin-top: -3px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); }
+  .list-select-trigger[aria-expanded='true']::after { margin-top: 3px; transform: rotate(-135deg); }
+  .list-select-trigger:not(:disabled):hover, .list-select-trigger[aria-expanded='true'] { border-color: color-mix(in srgb, var(--ink) 38%, transparent); }
+  .list-select-trigger:disabled { opacity: 0.7; cursor: progress; }
+  .list-select-list { position: fixed; z-index: 45; overflow-y: auto; overscroll-behavior: contain; margin: 0; padding: 4px; list-style: none; border: 1px solid var(--rule-strong); border-radius: var(--radius); background: var(--field); color: var(--ink); font-size: 14px; box-shadow: 0 14px 32px -18px rgba(0, 0, 0, 0.5); }
+  .list-select-list.up { box-shadow: 0 -14px 32px -18px rgba(0, 0, 0, 0.5); }
+  .list-select-list:focus { outline: none; }
+  .list-select-option { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 34px; padding: 6px 10px 6px 14px; border-radius: 2px; font-weight: 500; cursor: pointer; }
+  .list-select-text { min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; overflow-wrap: anywhere; }
+  .list-select-option.active { background: var(--wash-2); }
+  .list-select-list:focus-visible .list-select-option.active { outline: 2px solid var(--focus); outline-offset: -2px; }
+  .list-select-option[aria-selected='true']::before { content: ''; position: absolute; left: 4px; top: 8px; bottom: 8px; width: 2px; background: var(--trace); }
+  .list-select-option svg { flex: none; }
+  @media (prefers-reduced-motion: no-preference) {
+    .list-select-list { animation: net-list-in 120ms ease-out; }
+    .list-select-list.up { animation-name: list-select-up; }
+  }
+  @keyframes list-select-up { from { opacity: 0; transform: translateY(4px); } }
+  @media (pointer: coarse) { .list-select-trigger, .list-select-option { min-height: 44px; } }
+  @media (forced-colors: active) { .list-select-option.active { outline: 2px solid Highlight; outline-offset: -2px; } }
   .details-quiet > summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); padding: 6px 0; }
   .details-quiet > summary::-webkit-details-marker { display: none; }
   .details-quiet > summary::before { content: ''; width: 0; height: 0; border-left: 5px solid currentColor; border-top: 4px solid transparent; border-bottom: 4px solid transparent; }
@@ -647,7 +701,7 @@
 <div class="auth-shell" id="auth" hidden>
   <header class="auth-top">
     <div class="auth-top-inner">
-      <a class="wordmark" href="#" aria-label="Allowit home"><span class="mark-slot"></span>Allowit</a>
+      <a class="wordmark" href="/" aria-label="Allowit home"><span class="mark-slot"></span>Allowit</a>
       <div class="net" data-picker="auth-top"></div>
       <div class="theme"><button type="button" class="theme-btn"></button></div>
     </div>
@@ -677,7 +731,7 @@
 <div class="shell" id="app" hidden>
   <header class="top">
     <div class="top-inner">
-      <a class="wordmark" href="#" id="home" aria-label="Allowit home"><span class="mark-slot"></span>Allowit</a>
+      <a class="wordmark" href="/" id="home" aria-label="Allowit home"><span class="mark-slot"></span>Allowit</a>
       <div class="net" data-picker="top"></div>
       <div class="top-aside">
         <nav class="top-nav" aria-label="Pages">
@@ -737,13 +791,14 @@
 <dialog id="review" class="request-review" aria-labelledby="rv-title">
   <div class="request-review-head"><h2 id="rv-title">Review and sign</h2><button type="button" class="btn btn-sm" id="rv-close">Close</button></div>
   <div class="stack">
+    <div id="rv-head"></div>
     <div id="rv-body"></div>
     <div class="dlg-sign" id="rv-sign"></div>
     <p class="field-error" id="rv-err" role="alert"></p>
     <p class="small" id="rv-status" role="status"></p>
     <div class="btn-row">
       <button type="button" id="rv-cancel" class="btn">Cancel</button>
-      <button type="button" id="rv-ok" class="btn btn-primary">Sign and create</button>
+      <button type="button" id="rv-ok" class="btn btn-primary">Sign and fund</button>
     </div>
   </div>
 </dialog>
@@ -997,7 +1052,7 @@ const S = {
   srcHash: {},                           // policy id -> { source, hash, computed, error }
   agent: null, agentFor: null, agentError: null,
   funding: null, fundingKey: null, fundingWant: null, fundingError: null,
-  pick: { custody: "t", agentName: "", key: "" },   // the review choices of the draft on screen
+  pick: { custody: "t" },   // the review choices of the draft on screen
   review: null,
   composing: false, revising: false,
   inflight: {},                          // action -> its wallet address (or draft id), while its request has not returned
@@ -1362,15 +1417,110 @@ function picker(slot) {
   if (slot.dataset.key === name) return;
   slot.dataset.key = name;
   const listId = "net-list-" + slot.dataset.picker;
-  const trigger = el("button", { type: "button", class: "net-trigger", "aria-haspopup": "listbox", "aria-expanded": "false", "aria-controls": listId, "aria-label": "Network: " + name },
+  const trigger = el("button", { type: "button", class: "net-trigger", "aria-haspopup": "listbox", "aria-expanded": "false", "aria-label": "Network: " + name },
     el("span", { text: name }));
-  const list = el("ul", { class: "net-list", id: listId, role: "listbox", tabindex: "-1", hidden: true, "aria-label": "Network" },
-    el("li", { class: "net-option active", role: "option", "aria-selected": "true", onclick: () => close() }, el("span", { text: name }), icon("check", 14)));
-  const close = () => { list.hidden = true; trigger.setAttribute("aria-expanded", "false"); };
-  trigger.onclick = (e) => { e.stopPropagation(); const open = list.hidden; list.hidden = !open; trigger.setAttribute("aria-expanded", String(open)); if (open) list.focus(); };
-  list.onkeydown = (e) => { if (e.key === "Escape" || e.key === "Enter" || e.key === " ") { e.preventDefault(); close(); trigger.focus(); } };
-  document.addEventListener("click", (e) => { if (!slot.contains(e.target)) close(); });
+  const list = el("ul", { class: "net-list", id: listId, role: "listbox", tabindex: "-1", hidden: true, "aria-label": "Network", "aria-activedescendant": listId + "-0" },
+    el("li", { class: "net-option active", id: listId + "-0", role: "option", "aria-selected": "true", onclick: () => close(true) }, el("span", { text: name }), icon("check", 14)));
+  const open = () => { list.hidden = false; trigger.setAttribute("aria-expanded", "true"); trigger.setAttribute("aria-controls", listId); list.focus({ preventScroll: true }); };
+  const close = (focus) => { if (list.hidden) return; list.hidden = true; trigger.setAttribute("aria-expanded", "false"); trigger.removeAttribute("aria-controls"); if (focus) trigger.focus(); };
+  trigger.onclick = () => (list.hidden ? open() : close(true));
+  trigger.onkeydown = (e) => { if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) { e.preventDefault(); open(); } };
+  list.onkeydown = (e) => {
+    if (e.key === "Tab") { close(false); return; }
+    if (["Escape", "Enter", " "].includes(e.key)) { e.stopPropagation(); close(true); }
+    e.preventDefault();
+  };
+  list.onmousedown = (e) => e.preventDefault();
+  list.addEventListener("focusout", (e) => { if (!slot.contains(e.relatedTarget)) close(false); });
+  document.addEventListener("pointerdown", (e) => { if (!slot.contains(e.target)) close(false); });
   clear(slot, el("div", { class: "net-picker" }, trigger, list));
+}
+
+// A single-choice list in place of a native select (app: ListSelect.tsx): a button and a listbox
+// fixed to the viewport, with the same keyboard model as the network picker.
+function listSelect({ id, labelledBy, options, value, onChange }) {
+  const listId = id + "-list";
+  const valueBox = el("span", { class: "list-select-value" });
+  const trigger = el("button", { type: "button", id, class: "list-select-trigger", "aria-haspopup": "listbox", "aria-expanded": "false", "aria-labelledby": labelledBy + " " + id }, valueBox);
+  const root = el("div", { class: "list-select" }, trigger);
+  let list = null, active = 0, cur = value;
+  const text = (o) => [el("span", { class: "list-select-label", text: o.label }), o.detail ? el("span", { class: "list-select-detail" }, el("span", { class: "sr-only", text: ", " }), o.detail) : null];
+  const selectedIndex = () => options.findIndex((o) => o.value === cur);
+  const paint = () => { const o = options[selectedIndex()]; clear(valueBox, o ? text(o) : []); };
+  const setActive = (i) => {
+    active = i;
+    if (!list) return;
+    [...list.children].forEach((li, j) => li.classList.toggle("active", j === i));
+    list.setAttribute("aria-activedescendant", listId + "-" + i);
+    const li = list.children[i];
+    if (li) { const box = list.getBoundingClientRect(), r = li.getBoundingClientRect(); if (r.top < box.top) list.scrollTop -= box.top - r.top; else if (r.bottom > box.bottom) list.scrollTop += r.bottom - box.bottom; }
+  };
+  const place = () => {
+    if (!list) return;
+    const r = trigger.getBoundingClientRect();
+    const vw = document.documentElement.clientWidth || window.innerWidth, vh = window.innerHeight;
+    const top = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--top")) || 0;
+    const below = vh - r.bottom - 14, above = r.top - top - 14;
+    const up = below < Math.min(list.scrollHeight, 220) && above > below;
+    const width = Math.min(Math.max(r.width, 200), vw - 16);
+    list.classList.toggle("up", up);
+    Object.assign(list.style, { left: Math.min(Math.max(8, r.left), vw - 8 - width) + "px", width: width + "px", maxHeight: Math.max(32, Math.min(320, up ? above : below)) + "px",
+      top: up ? "" : r.bottom + 6 + "px", bottom: up ? vh - r.top + 6 + "px" : "" });
+  };
+  const onOutside = (e) => { if (!root.contains(e.target)) close(false); };
+  const onScroll = (e) => { if (e.target !== list) place(); };
+  function close(focus) {
+    if (!list) return;
+    list.remove(); list = null;
+    trigger.setAttribute("aria-expanded", "false"); trigger.removeAttribute("aria-controls");
+    document.removeEventListener("pointerdown", onOutside);
+    window.removeEventListener("resize", place); window.removeEventListener("scroll", onScroll, true);
+    if (focus) trigger.focus();
+  }
+  const choose = (i) => {
+    const o = options[i]; close(true);
+    if (o && o.value !== cur) { cur = o.value; paint(); onChange(o.value); const t = document.getElementById(id); if (t && t !== trigger) t.focus(); }
+  };
+  const show = (at) => {
+    if (trigger.disabled || !options.length || list) return;
+    const sel = selectedIndex();
+    list = el("ul", { id: listId, class: "list-select-list", role: "listbox", tabindex: "-1", "aria-labelledby": labelledBy,
+      onkeydown: onListKey, onmousedown: (e) => e.preventDefault(), onfocusout: (e) => { if (!root.contains(e.relatedTarget)) close(false); } },
+      options.map((o, i) => el("li", { id: listId + "-" + i, role: "option", "aria-selected": String(i === sel), class: "list-select-option", onclick: () => choose(i), onmousemove: () => { if (active !== i) setActive(i); } },
+        el("span", { class: "list-select-text" }, text(o)), i === sel ? icon("check", 14) : null)));
+    root.append(list);
+    trigger.setAttribute("aria-expanded", "true"); trigger.setAttribute("aria-controls", listId);
+    place(); setActive(at);
+    list.focus({ preventScroll: true });
+    document.addEventListener("pointerdown", onOutside);
+    window.addEventListener("resize", place); window.addEventListener("scroll", onScroll, true);
+  };
+  function onListKey(e) {
+    const last = options.length - 1;
+    switch (e.key) {
+      case "ArrowDown": setActive(Math.min(active + 1, last)); break;
+      case "ArrowUp": setActive(Math.max(active - 1, 0)); break;
+      case "Home": case "PageUp": setActive(0); break;
+      case "End": case "PageDown": setActive(last); break;
+      case "Enter": case " ": choose(active); break;
+      case "Escape": e.stopPropagation(); close(true); break;
+      case "Tab": close(false); return;
+      default: {
+        if (e.key.length !== 1 || e.altKey || e.ctrlKey || e.metaKey) return;
+        const k = e.key.toLowerCase();
+        for (let step = 1; step <= options.length; step++) { const i = (active + step) % options.length; if (options[i].label.toLowerCase().startsWith(k)) { setActive(i); break; } }
+      }
+    }
+    e.preventDefault();
+  }
+  trigger.onclick = () => (list ? close(true) : show(Math.max(selectedIndex(), 0)));
+  trigger.onkeydown = (e) => {
+    const at = e.key === "ArrowDown" || e.key === "ArrowUp" ? Math.max(selectedIndex(), 0) : e.key === "Home" ? 0 : e.key === "End" ? options.length - 1 : -1;
+    if (at < 0) return;
+    e.preventDefault(); show(at);
+  };
+  paint();
+  return root;
 }
 
 // ----- rendering -----
@@ -1389,6 +1539,7 @@ function render() {
   $("main").classList.toggle("has-composer", !it);
   $("policy").hidden = !it;
   if (it) renderPolicy(it); else { $("policy").dataset.key = ""; renderComposer(); }
+  fillReview();
 }
 
 function renderAuth() {
@@ -1469,7 +1620,7 @@ function select(key, sectionId) {
   const changed = S.sel !== key;
   S.sel = key;
   if (changed) {
-    S.pick = { custody: "t", agentName: "", key: "" };
+    S.pick = { custody: "t" };
     S.traceId = null; S.trace = null;
   }
   S.goto = sectionId || null; S.gotoUntil = Date.now() + 8000;
@@ -1480,7 +1631,6 @@ function select(key, sectionId) {
 }
 function openNew() { S.sel = null; S.goto = null; history.replaceState(null, "", "#"); render(); window.scrollTo(0, 0); $("compose").focus(); }
 $("b-new").onclick = openNew;
-$("home").onclick = (e) => { e.preventDefault(); openNew(); };
 $("nav-policies").onclick = (e) => { e.preventDefault(); openNew(); };
 
 // ----- New policy -----
@@ -1728,20 +1878,16 @@ function buildCode(it) {
       el("summary", { text: "Policy code — complete source" }),
       el("div", { class: "code-head" }, el("span", { text: "Policy code" }), copyBtn),
       slot("src", "pre", { class: "well" }),
-      slot("sha", "p", { class: "code-sha" })));
+      slot("code-bad", "p", { class: "code-bad", role: "alert", hidden: true })));
 }
 function fillCode(it, w, pol) {
   const src = pol ? (w && pol.hash !== w.config.source_hash ? "This code differs from the code you signed." : pol.source || "") : "Loading…";
   if (slots.src.dataset.src !== src) { slots.src.dataset.src = src; clear(slots.src, highlight(src)); }
+  // The hash check stays silent unless the code does not match or cannot be checked.
   const st = sourceState(pol);
-  const shaKey = (pol ? pol.hash : "") + st;
-  if (slots.sha.dataset.key !== shaKey) {
-    slots.sha.dataset.key = shaKey;
-    slots.sha.title = pol ? pol.hash : "";
-    clear(slots.sha, pol ? [el("span", { class: st === "ok" ? "ok" : st === "bad" || st === "error" ? "bad" : "",
-      text: st === "ok" ? "Code verified" : st === "bad" ? "This code does not match. Do not sign it." : st === "error" ? "This browser cannot check the code." : "Checking the code…" }),
-      " · ", el("span", { class: "mono", text: pol.hash.slice(0, 8) })] : []);
-  }
+  const bad = pol && st === "bad" ? "This code does not match. Do not sign it." : pol && st === "error" ? "This browser cannot check the code." : "";
+  slots["code-bad"].hidden = !bad;
+  setText(slots["code-bad"], bad);
 }
 function fact(label, value, cls) {
   return el("div", {}, el("dt", { text: label }), value instanceof Node ? el("dd", { class: cls || null }, value) : el("dd", { class: cls || null, text: value == null ? "—" : String(value) }));
@@ -1756,35 +1902,37 @@ function custodies() {
   return ["t", "z"].map((id) => ({ id, available: ids.includes(id) }));
 }
 
+// The head of Review and sign (app: SpendingSetupHead): two steps. Without a current step every step reads as done.
+const SETUP_STEPS = ["Review and sign", "Agent access"];
+const SETUP_INTRO = "Review the exact source, network, signing wallet, agent public key and funding amount, then sign once.";
+function setupHead(intro, step) {
+  return [
+    el("div", { class: "native-setup-intro" }, el("p", { class: "small", text: intro }), el("span", { class: "native-network", role: "note", text: networkName() })),
+    el("ol", { class: "native-setup-steps", "aria-label": "Spending setup" }, SETUP_STEPS.map((label, i) => {
+      const state = step === undefined || i + 1 < step ? "done" : i + 1 === step ? "current" : "todo";
+      return el("li", { "data-state": state, "aria-current": state === "current" ? "step" : null },
+        el("span", { "aria-hidden": "true" }, state === "done" ? icon("check", 12) : String(i + 1)), el("b", { text: label }));
+    })),
+  ];
+}
+// The agent key and the funding amount come from the conversation.
+function draftAgent(d) { return d && typeof d.agent === "string" && d.agent ? d.agent : null; }
+function draftFunding(d) { return d && typeof d.funding_zec === "string" && validZec(d.funding_zec) ? d.funding_zec : null; }
+function agentFact(k) { return k ? el("span", { title: k }, compact(k, 8, 6)) : "—"; }
+
 function buildSign(it) {
-  const keyInput = el("input", { type: "text", id: "n-agent-key", class: "mono", autocomplete: "off", spellcheck: "false", placeholder: "Paste your agent's key", value: S.pick.key,
-    oninput: (e) => { S.pick.key = e.currentTarget.value.trim(); if (S.pick.key) S.pick.agentName = ""; fillSign(current(it), policyById(it.policyId)); } });
-  const copySetup = el("button", { type: "button", class: "btn btn-sm", id: "n-copy-setup", onclick: (e) => { const line = S.setup && S.setup.agent_setup_line; if (line) copyText(line, null, e.currentTarget); } }, "Copy agent setup");
-  const localSel = el("select", { id: "n-agent-local", "aria-label": "Agent on this computer", onchange: (e) => { S.pick.agentName = e.currentTarget.value; if (S.pick.agentName) { S.pick.key = ""; keyInput.value = ""; } fillSign(current(it), policyById(it.policyId)); } });
-  const newKey = el("button", { type: "button", class: "btn btn-sm", onclick: (e) => makeLocalAgent(e.currentTarget) }, "Create a test agent");
   return el("section", { class: "section", id: "p-approve" },
     el("h2", { class: "section-title", text: "Review and sign" }),
-    el("div", { class: "agent-pick" },
-      el("div", { class: "field" },
-        el("label", { for: "n-agent-key", text: "Agent key" }),
-        el("div", { class: "copy-line" }, keyInput, copySetup)),
-      el("details", { class: "details-quiet", id: "n-local" },
-        el("summary", { text: "Use an agent on this computer" }),
-        el("div", { class: "details-body" }, el("div", { class: "field" }, localSel), el("div", { class: "btn-row" }, newKey), slot("local-msg", "p", { class: "field-error" })))),
-    slot("custody", "div"),
-    slot("blockers", "div", { class: "native-setup-blockers" }),
-    el("div", { class: "btn-row" },
-      slot("sign-btn", "button", { type: "button", class: "btn btn-primary", onclick: () => openReview(current(it)) }),
-      el("button", { type: "button", class: "btn btn-quiet", onclick: (e) => deleteDraft(e.currentTarget, it.draft.id) }, "Delete draft")));
+    el("div", { class: "stack contract-funding" },
+      slot("setup-head", "div"),
+      slot("sign-facts", "dl", { class: "facts" }),
+      slot("blockers", "div", { class: "native-setup-blockers" }),
+      el("div", { class: "btn-row" },
+        slot("copy-setup", "button", { type: "button", class: "btn", onclick: (e) => { const line = S.setup && S.setup.agent_setup_line; if (line) copyText(line, null, e.currentTarget); } }, "Copy agent setup line"),
+        slot("sign-btn", "button", { type: "button", class: "btn btn-primary", onclick: () => openReview(current(it)) }, "Review and sign"),
+        el("button", { type: "button", class: "btn btn-quiet", onclick: (e) => deleteDraft(e.currentTarget, it.draft.id) }, "Delete draft"))));
 }
 
-function chosenAgent() {
-  const agents = (S.setup && S.setup.agents) || [];
-  const local = agents.find((a) => a.name === S.pick.agentName);
-  if (local) return { body: { name: local.name }, public_key: local.public_key, local: local.name };
-  const k = S.pick.key;
-  return k ? { body: { public_key: k }, public_key: k, local: null } : null;
-}
 // The list of addresses a policy pays, by its parameter name.
 const DEST_KEYS = ["destinations", "evidence_sellers", "recipients"];
 function signBlockers(it, pol) {
@@ -1805,77 +1953,61 @@ function signBlockers(it, pol) {
   if (dk && !(Array.isArray(params[dk]) && params[dk].length)) out.push(dk === "recipients" ? "Add your payout address in the conversation first." : "Add the address your agent may pay in the conversation first.");
   const k = custodies().find((c) => c.id === S.pick.custody);
   if (!k || !k.available) out.push("Choose a wallet kind.");
-  const a = chosenAgent();
-  if (!a) out.push("Add your agent's key.");
-  else if (!a.local && !HEX_KEY_RE.test(a.public_key)) out.push("This is not an agent key. Copy it again from your agent.");
-  else if (S.owner && a.public_key.toLowerCase() === String(S.owner.public_key).toLowerCase()) out.push("That is your owner key. Use the agent's key.");
+  const a = draftAgent(it.draft);
+  if (!a) out.push("Send your agent's public key in the conversation.");
+  else if (!HEX_KEY_RE.test(a)) out.push("This is not an agent key. Send it again in the conversation.");
+  else if (S.owner && a.toLowerCase() === String(S.owner.public_key).toLowerCase()) out.push("That is your owner key. Send the agent's key.");
   return out;
 }
 function fillSign(it, pol) {
   if (!slots["sign-btn"] || !it.draft) return;
-  // Local agents
-  const sel = $("n-agent-local");
-  const agents = (S.setup && S.setup.agents) || [];
-  const aKey = JSON.stringify(agents);
-  if (sel && sel.dataset.key !== aKey) {
-    sel.dataset.key = aKey;
-    clear(sel, el("option", { value: "", text: agents.length ? "None" : "No agent on this computer" }), agents.map((a) => el("option", { value: a.name, text: a.name + " · " + compact(a.public_key, 8, 6) })));
-  }
-  if (sel) sel.value = agents.some((a) => a.name === S.pick.agentName) ? S.pick.agentName : "";
-  if (S.pick.agentName && $("n-local")) $("n-local").open = true;
-  const cs = $("n-copy-setup"); if (cs) cs.disabled = !(S.setup && S.setup.agent_setup_line);
-  const ki = $("n-agent-key"); if (ki) { const local = agents.find((a) => a.name === S.pick.agentName); ki.placeholder = local ? "Using " + local.name : "Paste your agent's key"; }
+  const d = it.draft;
+  const step = linkWaiting(d) ? undefined : 1;
+  const hKey = [networkName(), step].join("|");
+  if (slots["setup-head"].dataset.key !== hKey) { slots["setup-head"].dataset.key = hKey; clear(slots["setup-head"], setupHead(SETUP_INTRO, step)); }
   // Custody: Transparent; Shielded only where the host serves it.
   const ks = custodies().filter((k) => k.available);
   if (!ks.some((k) => k.id === S.pick.custody) && ks.length) S.pick.custody = ks[0].id;
-  const cKey = JSON.stringify([ks.map((k) => k.id), S.pick.custody]);
-  if (slots.custody.dataset.key !== cKey) {
-    slots.custody.dataset.key = cKey;
-    clear(slots.custody, ks.length > 1
-      ? el("fieldset", { class: "wallet-kinds two" }, el("legend", { text: "Wallet" }), ks.map((k) => el("label", { class: "wallet-kind" },
-          el("input", { type: "radio", name: "n-kind", value: k.id, checked: S.pick.custody === k.id ? "" : null, onchange: () => { S.pick.custody = k.id; const c = current(it); fillSign(c, policyById(c.policyId)); fillPolicy(c); } }),
-          el("span", { class: "wallet-kind-body" }, el("span", { class: "wallet-kind-title" }, icon(CUSTODY[k.id].icon, 14), el("b", { text: CUSTODY[k.id].name }))))))
-      : el("dl", { class: "facts", style: "margin-top:14px" }, fact("Wallet", CUSTODY[S.pick.custody].name, "plain")));
+  const agent = draftAgent(d), funding = draftFunding(d), wallet = pendingLink(d.id) || null;
+  const fKey = JSON.stringify([agent, funding, wallet, ks.map((k) => k.id), S.pick.custody]);
+  if (slots["sign-facts"].dataset.key !== fKey) {
+    slots["sign-facts"].dataset.key = fKey;
+    const kind = ks.length > 1
+      ? el("div", {}, el("dt", { id: "n-kind-label", text: "Wallet kind" }), el("dd", { class: "plain" }, listSelect({ id: "n-kind", labelledBy: "n-kind-label", value: S.pick.custody,
+          options: ks.map((k) => ({ value: k.id, label: CUSTODY[k.id].name })),
+          onChange: (v) => { S.pick.custody = v; const c = current(it); fillPolicy(c); } })))
+      : fact("Wallet kind", CUSTODY[S.pick.custody].name, "plain");
+    clear(slots["sign-facts"],
+      fact("Agent public key", agentFact(agent)),
+      fact("Funding amount", funding ? funding + " ZEC" : "—"),
+      kind,
+      wallet ? fact("Wallet", el("span", { title: wallet }, compact(wallet, 8, 6))) : null);
   }
+  slots["copy-setup"].hidden = !!agent;
+  slots["copy-setup"].disabled = !(S.setup && S.setup.agent_setup_line);
   const b = signBlockers(it, pol);
   const bKey = b.join("\n");
   if (slots.blockers.dataset.key !== bKey) { slots.blockers.dataset.key = bKey; clear(slots.blockers, b.length ? el("ul", {}, b.map((t) => el("li", { text: t }))) : []); }
-  setText(slots["sign-btn"], "Review and sign");
   slots["sign-btn"].disabled = b.length > 0;
 }
 
-// A signed policy: its wallet and agent, as the app's Review and sign facts.
+// A signed policy: its wallet and agent, as the app's Review and sign facts. Every step reads as done.
 function buildSigned() {
-  return section("p-approve", "Review and sign", slot("facts", "dl", { class: "facts" }));
+  return section("p-approve", "Review and sign", el("div", { class: "stack contract-funding" }, slot("setup-head", "div"), slot("facts", "dl", { class: "facts" })));
 }
 function fillSigned(it, w) {
   if (!slots.facts) return;
-  const a = S.agent;
-  const key = w ? [w.config.version, w.profile.address, w.profile.agent, a && a.local_name].join("|") : "none:" + it.addr;
+  const hKey = networkName();
+  if (slots["setup-head"].dataset.key !== hKey) { slots["setup-head"].dataset.key = hKey; clear(slots["setup-head"], setupHead(SETUP_INTRO)); }
+  const funding = it.draft ? draftFunding(it.draft) : null;
+  const key = w ? [w.config.version, w.profile.address, w.profile.agent, funding].join("|") : "none:" + it.addr + funding;
   if (slots.facts.dataset.key === key) return;
   slots.facts.dataset.key = key;
-  const agent = w ? w.profile.agent : null;
   clear(slots.facts,
-    fact("Agent key", agent ? el("span", { title: agent }, compact(agent, 8, 6), a && a.local_name ? el("span", { class: "muted", style: "font-family:var(--sans)", text: " · " + a.local_name }) : null) : "—"),
+    fact("Agent public key", agentFact(w ? w.profile.agent : it.draft && draftAgent(it.draft))),
+    fact("Funding amount", funding ? funding + " ZEC" : "—"),
     fact("Wallet kind", CUSTODY[w ? custodyOf(w.profile.address, w.profile) : custodyOf(it.addr)].name, "plain"),
-    fact("Wallet", el("span", { title: it.addr }, compact(it.addr, 8, 6))),
-    w ? fact("Version", String(w.config.version), "plain") : null);
-}
-
-async function makeLocalAgent(btn) {
-  const agents = (S.setup && S.setup.agents) || [];
-  const names = new Set(agents.map((a) => a.name));
-  let name = "agent";
-  for (let i = 2; names.has(name); i++) name = "agent-" + i;
-  setText(slots["local-msg"], "");
-  await act(btn, async () => {
-    try {
-      const v = await ownerPost("/owner/agents", { name });
-      await loadSetup();
-      S.pick.agentName = v.name; S.pick.key = "";
-      const ki = $("n-agent-key"); if (ki) ki.value = "";
-    } catch (e) { setText(slots["local-msg"], "No agent was created: " + e.message); }
-  });
+    fact("Wallet", el("span", { title: it.addr }, compact(it.addr, 8, 6))));
 }
 
 async function deleteDraft(btn, id) {
@@ -1895,25 +2027,116 @@ let reviewBusy = false;
 function openReview(it) {
   const pol = policyById(it.policyId);
   if (!it.draft || signBlockers(it, pol).length) return;
-  const a = chosenAgent();
   const d = it.draft;
-  S.review = { draftId: d.id, agentKey: a.public_key, body: { policy_id: d.policy_id, source_hash: pol.hash, params: d.params, custody: S.pick.custody, agent: a.body } };
+  const agent = draftAgent(d), funding = draftFunding(d);
+  S.review = { draftId: d.id, title: it.title, agentKey: agent, funding, addr: null, step: 1,
+    body: { policy_id: d.policy_id, source_hash: pol.hash, params: d.params, custody: S.pick.custody, agent: { public_key: agent } } };
+  clear($("rv-head"), setupHead(it.title, 1));
   // Every parameter the wallet is signed with, not a summary of them.
   clear($("rv-body"),
     el("dl", { class: "facts review-facts" },
       fact("Policy", it.title, "plain"),
       fact("Network", networkName(), "plain"),
-      fact("Wallet", CUSTODY[S.pick.custody].name, "plain"),
+      fact("Wallet kind", CUSTODY[S.pick.custody].name, "plain"),
       paramRows(d.params).map((r) => fact(r.label, wfValue(r.value))),
-      fact("Agent key", el("span", { title: a.public_key }, compact(a.public_key, 8, 6), a.local ? el("span", { class: "muted", style: "font-family:var(--sans)", text: " · " + a.local }) : null))),
+      fact("Agent public key", agentFact(agent)),
+      fact("Funding amount", funding ? funding + " ZEC" : "—")),
     el("details", { class: "code" },
       el("summary", { text: "Policy code", title: pol.hash }),
       el("pre", { class: "well", style: "margin-top:8px" }, highlight(pol.source || ""))));
+  $("rv-body").dataset.key = "";
   clear($("rv-sign"), icon("pen", 14), "Signed with your owner key on this computer.");
+  $("rv-sign").hidden = false;
   setText($("rv-err"), ""); setText($("rv-status"), "");
+  $("rv-ok").hidden = false; $("rv-cancel").hidden = false;
   $("rv-ok").disabled = false;
   $("review").showModal();
   $("rv-cancel").focus();
+}
+
+// After signing, the dialog stays open: step 1 funds the wallet, step 2 hands the agent its prompt.
+function toFunding(addr, draftId, linked) {
+  reviewBusy = false;
+  if (linked === false) say("err", "Signed. The policy is linked to its wallet as soon as the server answers.", true);
+  const r = S.review;
+  if (!r || r.draftId !== draftId) { select(linked === null ? "w:" + addr : "d:" + draftId, "p-funding"); return; }
+  if (r.funding) keepAmount(addr, r.funding);
+  r.addr = addr;
+  $("rv-ok").hidden = true; $("rv-cancel").hidden = true; $("rv-sign").hidden = true;
+  setText($("rv-err"), ""); setText($("rv-status"), "");
+  select(linked === null ? "w:" + addr : "d:" + draftId, "p-funding");
+}
+function fillReview() {
+  const r = S.review;
+  if (!r || !r.addr || !$("review").open) return;
+  const addr = r.addr;
+  const w = S.wallet && S.walletFor === addr ? S.wallet : null;
+  const f = w && S.funding && (S.funding.address === addr || !S.funding.address) ? S.funding : null;
+  const got = !!w && ((w.balance_zat != null && Number(w.balance_zat) > 0) || Number((w.state && w.state.spent_total) || 0) > 0);
+  const step = got ? 2 : 1;
+  if (r.step !== step || !$("rv-head").firstChild || $("rv-head").dataset.step !== String(step)) { r.step = step; $("rv-head").dataset.step = String(step); clear($("rv-head"), setupHead(r.title, step)); }
+  const body = $("rv-body");
+  if (step === 1) {
+    if (body.dataset.key !== "fund") {
+      body.dataset.key = "fund";
+      const address = el("input", { type: "text", id: "rv-address", class: "mono", readonly: "", value: addr, onfocus: (e) => e.currentTarget.select() });
+      clear(body, el("div", { class: "funding-grid" },
+        el("div", { class: "qr", id: "rv-qr", role: "img" }),
+        el("div", { class: "funding-fields" },
+          el("dl", { class: "facts" }, el("div", {}, el("dt", { text: "Funding amount" }), el("dd", { id: "rv-amount", text: "—" }))),
+          el("div", { class: "field" }, el("label", { for: "rv-address", text: "Policy wallet" }),
+            el("div", { class: "copy-line" }, address, el("button", { type: "button", class: "btn btn-sm", onclick: (e) => copyText(address.value, address, e.currentTarget) }, "Copy"))),
+          el("div", { class: "deposit", id: "rv-deposit" }),
+          el("div", { class: "btn-row", id: "rv-faucet", hidden: true }, el("button", { type: "button", class: "btn btn-sm", onclick: (e) => reviewFaucet(e.currentTarget) })),
+          el("p", { class: "inline-msg", id: "rv-fmsg" }))));
+    }
+    const qr = $("rv-qr");
+    const qrKey = f && f.qr ? f.uri + "|" + f.qr.size : S.fundingError ? "err" : "";
+    if (qr.dataset.key !== qrKey) {
+      qr.dataset.key = qrKey;
+      if (f && f.qr) { clear(qr, qrSvg(f.qr)); qr.setAttribute("aria-label", "QR code of the payment request"); }
+      else clear(qr, el("span", { class: "qr-wait", text: S.fundingError ? "No payment request." : "Preparing…" }));
+    }
+    const want = (f && f.amount_zec) || r.funding;
+    setText($("rv-amount"), want ? want + " ZEC" : "—");
+    const dep = $("rv-deposit");
+    const text = !w ? (S.walletError ? "Cannot read the wallet: " + S.walletError : "Loading…") : w.balance_zat == null ? "Balance unavailable right now." : "Waiting for the deposit…";
+    dep.dataset.state = "waiting";
+    if (dep.dataset.text !== text) { dep.dataset.text = text; clear(dep, el("span", { class: "dot" }), el("span", { text })); }
+    const fb = $("rv-faucet");
+    fb.hidden = !faucetShown();
+    const b = fb.querySelector("button");
+    const label = localChain() ? "Pay from the local faucet" : "Get test coins";
+    if (b.dataset.label !== label) { b.dataset.label = label; clear(b, icon("droplet", 14), label); }
+    b.disabled = !want || walletBusy(addr);
+  } else {
+    const a = S.agent && S.agentFor === addr ? S.agent : null;
+    const prompt = a ? a.prompt_line || "" : "";
+    if (body.dataset.key !== "agent") {
+      body.dataset.key = "agent";
+      const ta = el("textarea", { id: "rv-prompt", class: "mono", readonly: "", rows: "3", onfocus: (e) => e.currentTarget.select() });
+      clear(body,
+        el("div", { class: "field agent-prompt" }, el("label", { for: "rv-prompt", text: "Give your agent this prompt" }), ta),
+        el("div", { class: "btn-row", style: "margin-top:10px" }, el("button", { type: "button", class: "btn btn-primary", id: "rv-copy", onclick: (e) => copyText(ta.value, ta, e.currentTarget) }, "Copy prompt")));
+    }
+    if ($("rv-prompt").value !== prompt) $("rv-prompt").value = prompt;
+    $("rv-copy").disabled = !prompt;
+    setText($("rv-status"), !a && S.agentError ? "Agent access unavailable: " + S.agentError : "");
+  }
+}
+async function reviewFaucet(btn) {
+  const r = S.review; if (!r || !r.addr) return;
+  const amount = (S.funding && S.walletFor === r.addr && S.funding.amount_zec) || r.funding;
+  if (!amount) return;
+  const addr = r.addr;
+  await act(btn, async () => {
+    const m = $("rv-fmsg");
+    try {
+      const v = await ownerPost("/owner/wallets/" + enc(addr) + "/faucet", { amount_zec: amount });
+      if (m) { m.className = "inline-msg ok"; setText(m, "Sent " + (v.amount_zec || amount) + " ZEC. It shows in the balance shortly."); m.title = v.txid || ""; }
+      await refresh();
+    } catch (e) { if (m) { m.className = "inline-msg err"; setText(m, "The faucet did not pay: " + e.message); } }
+  }, "faucet", addr);
 }
 function closeReview() { if (!reviewBusy) { $("review").close(); S.review = null; } }
 $("rv-close").onclick = closeReview;
@@ -1987,7 +2210,7 @@ async function retryLinks() {
 $("rv-ok").onclick = async () => {
   if (reviewBusy || !S.review) return;
   const { body, draftId, agentKey } = S.review;
-  if (signingMark(draftId)) return;
+  if (signingMark(draftId) || S.review.addr) return;
   reviewBusy = true;
   for (const id of ["rv-ok", "rv-cancel", "rv-close"]) $(id).disabled = true;
   setText($("rv-err"), "");
@@ -1995,13 +2218,7 @@ $("rv-ok").onclick = async () => {
   keepSigning(draftId, { agent: agentKey, policy_id: body.policy_id, at: Date.now(), before: myWallets().map((w) => w.address) });
   S.inflight.create = draftId;
   let unsure = false;
-  const done = (addr, linked) => {
-    reviewBusy = false;
-    $("review").close();
-    S.review = null;
-    if (linked !== null) say(linked ? "ok" : "err", linked ? "Signed. Fund the allowance next." : "Signed. The policy is linked to its wallet as soon as the server answers.", !linked);
-    select(linked === null ? "w:" + addr : "d:" + draftId, "p-funding");
-  };
+  const done = (addr, linked) => toFunding(addr, draftId, linked);
   try {
     const v = await ownerPost("/owner/wallets", body);
     keepLink(draftId, v.address); forgetSigning(draftId);
@@ -2029,6 +2246,7 @@ $("rv-ok").onclick = async () => {
     reviewBusy = false;
     for (const id of ["rv-ok", "rv-cancel", "rv-close"]) $(id).disabled = false;
     if (unsure || signingMark(draftId)) $("rv-ok").disabled = true;
+    if (S.review && S.review.addr) for (const id of ["rv-ok", "rv-cancel"]) $(id).hidden = true;
     render();
   }
 };
