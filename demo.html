@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Allowit on Zcash — demo</title>
+<style>
+@font-face{font-family:Manrope;src:url(fonts/manrope.woff2) format("woff2");font-weight:200 800}
+@font-face{font-family:"Instrument Serif";src:url(fonts/instrument-serif-italic.woff2) format("woff2");font-style:italic}
+body{margin:0;background:#fafaf7;color:#111110;font-family:Manrope,system-ui,sans-serif}
+header{display:flex;justify-content:space-between;align-items:center;padding:18px 28px;border-bottom:1px solid #d9d9d1}
+.wm{font-weight:600;font-size:22px;color:#111110;text-decoration:none}.wm span{color:#ba2d22}
+main{max-width:1100px;margin:0 auto;padding:40px 24px 64px}
+h1{font-weight:500;font-size:clamp(32px,5vw,56px);margin:0 0 8px;letter-spacing:-.02em}h1 em{font-family:"Instrument Serif",serif;font-weight:400}
+p{color:#64645f;font-size:17px;line-height:1.55;max-width:760px}
+video{width:100%;border-radius:14px;border:1px solid #d9d9d1;background:#000;margin:24px 0}
+ol{color:#111110;font-size:16px;line-height:1.7;padding-left:20px}
+.btn{display:inline-flex;gap:10px;align-items:center;padding:13px 22px;border-radius:999px;background:#ba2d22;color:#fff;text-decoration:none;font-weight:600}
+.btn.o{background:none;color:#111110;border:1px solid #111110;margin-left:10px}
+code{font-family:ui-monospace,monospace;background:#efefe8;padding:2px 6px;border-radius:6px}
+</style></head><body>
+<header><a class="wm" href="./">allow it<span>.</span></a><a class="btn" href="https://github.com/Magurin/allowit-zcash">Code on GitHub →</a></header>
+<main>
+<h1>Allowit <em>on</em> Zcash</h1>
+<p>AI agents pay in ZEC, within rules you write in plain words. Recorded live in the owner console on the public Zcash testnet (test coins, real transactions).</p>
+<video src="demo.mp4" controls playsinline preload="metadata"></video>
+<ol>
+<li>Sign in by signing a message with your own Zcash wallet. No seed, no key import.</li>
+<li>Write what the agent may buy, from whom and how much a day. Gemini turns it into exact limits; you check them before signing.</li>
+<li>The agent connects with one setup line and never gets your keys.</li>
+<li>Sign once, fund a separate policy wallet once (ZIP-321 QR). That balance is the most the agent can ever spend.</li>
+<li>Each payment is 2-of-2: the agent signs, the Allowit server co-signs only within your policy. Pause anytime; Close returns the rest.</li>
+</ol>
+<p>The interactive console needs a Zcash node and runs locally: <code>azc console</code>, then open <code>http://127.0.0.1:8403/app</code>. See the README for the testnet setup.</p>
+<p><a class="btn" href="https://github.com/Magurin/allowit-zcash#readme">Run it yourself</a><a class="btn o" href="./">Back to the landing</a></p>
+</main></body></html>
