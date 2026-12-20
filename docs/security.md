@@ -2,7 +2,8 @@
 
 What protects an Allowit on Zcash wallet, against whom, and where the protection ends. Written 2026-12-20 for the
 submitted version. Every claim below names the code, the scenario record or the spike report that shows it. The
-model runs on Zcash Regtest with test keys only; nothing here is audited.
+model runs on Zcash Regtest with test keys only (Custody T also on the public testnet, scenarios 1–6 and 9); nothing
+here is audited.
 
 Records cited:
 
@@ -254,10 +255,11 @@ A Custody Z payment is proved by the host while it holds the engine's lock: abou
 5–20 s by its load (Demo: 6.4 s and 6.8 s; 10.3 s and 17.7 s in an earlier run). Every other call to the host waits
 that long. Denied and held requests cost no proof.
 
-### W3. Regtest only
+### W3. Mostly Regtest
 
-Every recorded run is on a local Zebra 8.0.1 Regtest node: no peers, blocks mined on demand. The testnet path is
-built but has not run ([testnet report](spikes/testnet.md)). Custody Z is refused on the testnet: its Orchard pool is
+The full suites run on a local Zebra 8.0.1 Regtest node: no peers, blocks mined on demand. On the public testnet,
+scenarios 1–6 and 9 ran on Custody T on 2026-12-20 ([record](scenarios/2026-12-20-testnet.md)); the fault scenarios
+and Custody Z did not. Custody Z is refused on the testnet: its Orchard pool is
 exit-only after NU6.3, and Ironwood, which takes new shielded value there, is not built.
 
 ### W4. Mock swap venue

@@ -27,7 +27,8 @@ here is pushed there, no task is logged there, and no organization repository is
   chain ([record](../scenarios/2026-12-18-regtest-custody-z.md)).
 - 2026-12-20: Z14 done ([plan](Z14.md)): the owner's whole path in the console, after the Allowit app's setup
   guide (create with a reviewed policy, fund by a ZIP-321 QR, hand the agent its prompt; `azc agent setup|help`).
-- Not done: a shielded recipient in S1, and the testnet run itself.
+- 2026-12-20: the testnet run: scenarios 1–6 and 9 on Custody T on the public testnet ([record](../scenarios/2026-12-20-testnet.md)).
+- Not done: a shielded recipient in S1.
 
 The sections below are the plan as written before the code.
 

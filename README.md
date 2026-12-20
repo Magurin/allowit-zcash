@@ -5,12 +5,13 @@ co-signs only what the owner's policy allows; the owner alone can always pause, 
 wallet can be shielded: a FROST-split Orchard key whose payments to shielded addresses show only the fee and the number
 of Orchard actions on the chain.
 
-Everything below runs on a local Zcash Regtest network (Zebra 8.0.1) with test keys only.
+Everything below runs on a local Zcash Regtest network (Zebra 8.0.1) with test keys only; the Custody T scenarios
+without faults also ran on the public testnet ([record](docs/scenarios/2026-12-20-testnet.md)).
 
 | | |
 | --- | --- |
 | Category | Payments, Finance & Commerce |
-| Network | Zcash Regtest (Zebra 8.0.1) for every recorded run; the testnet path is built but has not run |
+| Network | Zcash Regtest (Zebra 8.0.1) for the full suites; the public testnet for scenarios 1–6 and 9 on Custody T ([run of 2026-12-20](docs/scenarios/2026-12-20-testnet.md)) |
 | Licence | Apache-2.0 (fonts in `crates/cli/console/fonts/`: SIL OFL 1.1) |
 | Demo video | [docs/demo/video/allowit-zcash-owner-flow.mp4](docs/demo/video/allowit-zcash-owner-flow.mp4) · [TODO: Telegram video post link] |
 | Security model | [docs/security.md](docs/security.md) |
@@ -91,11 +92,13 @@ signature, which only both FROST shares together can produce, a property of the 
 ZIPs followed: 203 (expiry), 244 (digests), 302 (memo), 316 (unified addresses), 317 (fees), 374 (PCZT, draft), 312
 (FROST, draft).
 
-**Network.** Zcash **Regtest** on a local Zebra 8.0.1 node for every recorded run: no peers, blocks mined on demand.
-A **testnet** path exists (`--network testnet` on the host, the CLI, the services and the scenario runner;
-`localnet/testnet.ps1` for the node), but **it has not run**: it needs test coins and a synced testnet node
-([testnet report](docs/spikes/testnet.md)). Custody Z is refused on the testnet (Orchard is exit-only there after
-NU6.3). No mainnet.
+**Network.** Zcash **Regtest** on a local Zebra 8.0.1 node for the full suites: no peers, blocks mined on demand.
+The **public testnet** ran scenarios 1–6 and 9 on Custody T on 2026-12-20 (Zebra 8.0.1 synced to the tip, test coins
+from a faucet): a paid report over HTTP 402, a vendor transfer, denied requests, a held request answered by the
+owner, pause and resume, a parameter update, and four single-key spends refused by the testnet's consensus
+([record with explorer links](docs/scenarios/2026-12-20-testnet.md); for example
+[the paid report](https://testnet.zcashexplorer.app/transactions/08b440c595cf65b2d5a8b1587d4932d9a2777a53bbc7d6ce52d30396b6a26e6d)).
+Custody Z is refused on the testnet (Orchard is exit-only there after NU6.3) and runs on Regtest only. No mainnet.
 
 **Guarantees: what comes from Zcash and what does not.** Full table in [the security model](docs/security.md#4-what-zcash-consensus-guarantees-and-what-only-the-host-enforces).
 
@@ -259,7 +262,7 @@ $sellerZ = (Invoke-RestMethod http://127.0.0.1:8402/catalog)[0].pay_to_shielded
 The wallet's id is its Orchard-only unified address. The agent's share goes to `<keys>/shares/<address>.share`; the
 server's share travels sealed to the host. Details: [architecture, Custody Z](docs/architecture.md#custody-z).
 
-### Testnet (built, not run)
+### Testnet (run on 2026-12-20)
 
 The owner's steps (test coins, the node's sync, the run) are in [the testnet report](docs/spikes/testnet.md#what-the-owner-does).
 In short:
@@ -299,11 +302,13 @@ set ([spike S2](docs/spikes/S2-custody-z.md)).
 - **Decision and relevance scores** come from a fixed-score stub (`StubScores::scenario`) so that runs repeat. No
   model judges a report; the thresholds and holds around the score are real.
 - **The 402 seller** is a test seller (`azc-seller`) with three fixed reports.
-- **The network** is a local Regtest node: blocks are mined on demand, so settlement takes seconds.
+- **The network** is a local Regtest node for most runs: blocks are mined on demand, so settlement takes seconds.
+  The testnet run waits for the network's blocks (25 s; final after 2 confirmations).
 
 **Incomplete:**
 
-- The testnet run has not been made (built; needs coins and a synced node). Custody Z is refused on the testnet.
+- On the public testnet only Custody T ran (scenarios 1–6 and 9); Custody Z is refused there. Scenarios 7, 8, 10
+  and 11 need host faults or Regtest refunds and ran on Regtest only.
 - Orchard stands in for Ironwood: on mainnet and the testnet after NU6.3 new shielded value goes to Ironwood, which
   is not built. The custody part (keys, split, FROST, signer checks) carries over; the builder and tree do not.
 - No real decision model, marketplace search or swap venue; Custody Z does not swap.

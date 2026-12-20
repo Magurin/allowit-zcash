@@ -1,4 +1,11 @@
-# Testnet run: what it needs (report of 2026-12-17, readiness of 2026-12-18)
+# Testnet run: what it needs (report of 2026-12-17, readiness of 2026-12-18, run of 2026-12-20)
+
+**Run on 2026-12-20.** The faucet key received 0.125 TAZ from the Valar testnet faucet (txid
+`1921a86c211af8729a7b6ea708603509413254d1d3cddb7533bc4bfa128784d7`, block 4,763,459). Zebra 8.0.1 synced the testnet
+from genesis on a second machine (about ten hours; container capped at 5 CPUs and 5 GB), and its RPC was reached
+through an SSH tunnel on 127.0.0.1:18232, so the scripts below ran unchanged. Scenarios 1–6 and 9 passed on Custody T
+at commit `402477c`, in eleven minutes of network blocks: [record with explorer links](../scenarios/2026-12-20-testnet.md).
+The text below is the report as written before the run.
 
 The plan's last step for Z10 is the same scenarios on the public testnet (D4), "or a report on the faucet". The
 run is not made yet: no testnet node is synced on this machine and no test coins (TAZ) exist here. Everything the
