@@ -65,8 +65,9 @@ held for the owner. The owner's own key can always take the funds back without t
   conversation, reviews and signs. Funding is a mandate: the owner scans the ZIP-321 QR code once from their Zcash
   wallet to put in an allowance, and the agent then pays within the limits without a scan per payment. A later
   change ("change the topic to audits") is shown as old → new and signed again. Pause, withdraw and close stay one
-  click. The agent makes its own key with `azc agent setup` and reads its steps with `azc agent help <wallet>`
-  ([plan Z14](docs/plan/Z14.md)).
+  click. The agent connects to the draft with the setup line the console shows (`azc agent setup --pair
+  http://127.0.0.1:8403/pair/<code>`): it makes its own key and sends the public key to the owner's policy, so no key
+  is typed in the chat. It reads its steps with `azc agent help <wallet>` ([plan Z14](docs/plan/Z14.md)).
 
 **Main use case.** An agent buys a research report from a seller that answers HTTP 402 Payment Required. The agent
 pays from its wallet; the host checks the seller against the owner's list, the price against the caps, and the
@@ -346,12 +347,11 @@ set ([spike S2](docs/spikes/S2-custody-z.md)).
 - The console runs on the owner's machine with the owner key in a local file; a hosted console with keys in the
   browser or a wallet is not built. For Custody Z the agent's share is handed over as a file (see
   [security model](docs/security.md#handing-the-agent-its-key-share-custody-z)).
-- The owner's words become a policy through a fixed, rule-based reader (amounts, limits, addresses, topic, end
-  date), not a language model; text it cannot read gets a request to rephrase, and every value is shown before
-  signing. Optionally a model first restates the owner's words for that reader: with `OVERPAY_TOKEN` through
-  Overpay (credits loadable in ZEC), else with `GEMINI_API_KEY` directly at Google. The owner's text then leaves
-  the machine; a restatement with an address, key or number the owner did not give is dropped, and the reader
-  still checks every value.
+- With `GEMINI_API_KEY` set, the console asks Gemini (`GEMINI_MODEL`) to draft the policy from the owner's words;
+  the owner's text then goes to Google. Every address in the draft must come from the owner's words (or the current
+  draft), amounts and the lifetime are range-checked, and every value is shown before signing. Without a key, or
+  when Gemini fails or its answer is refused, a fixed rule-based reader drafts it (amounts, limits, addresses,
+  topic, end date); text it cannot read gets a request to rephrase.
 - Every key is a plain hex file under `localnet/data/`. Test keys only; never use a mainnet key.
 
 ## 7. Existing work & AI assistance

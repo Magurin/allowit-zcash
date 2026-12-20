@@ -1050,7 +1050,7 @@ const S = {
   traceId: null, trace: null, traceError: null,
   chain: {},
   srcHash: {},                           // policy id -> { source, hash, computed, error }
-  agent: null, agentFor: null, agentError: null,
+  agent: null, agentFor: null, agentError: null, pairAsked: null,
   funding: null, fundingKey: null, fundingWant: null, fundingError: null,
   pick: { custody: "t" },   // the review choices of the draft on screen
   review: null,
@@ -1299,6 +1299,12 @@ async function refresh() {
     // A signed-in key that is not this console's owner key is signed out.
     if (S.signedIn && S.owner && S.owner.public_key && keptSignIn() !== S.owner.public_key) signOut();
     const it = S.signedIn ? selected() : null;
+    // A draft from before pairing gets its pairing code when it is read on its own.
+    const d = it && it.draft;
+    if (d && !d.wallet && !draftAgent(d) && !draftPairing(d) && S.pairAsked !== d.id) {
+      S.pairAsked = d.id;
+      try { const v = await ownerGet("/owner/drafts/" + enc(d.id)); if (v && v.draft && v.draft.id === d.id) upsertDraft(v.draft); } catch (e) { /* the next refresh lists it */ }
+    }
     if (it && it.addr) await refreshWallet(it.addr);
     if (it && it.policyId) { const p = policyById(it.policyId); if (p) checkSource(p); }
   } finally {
@@ -1915,10 +1921,20 @@ function setupHead(intro, step) {
     })),
   ];
 }
-// The agent key and the funding amount come from the conversation.
+// The agent connects itself: the owner hands it one setup line with the draft's pairing code, and
+// the host sets the draft's agent when the agent runs it. The funding amount comes from the conversation.
 function draftAgent(d) { return d && typeof d.agent === "string" && d.agent ? d.agent : null; }
+const PAIRING_RE = /^[0-9a-fA-F]{32}$/;
+function draftPairing(d) { return d && typeof d.pairing === "string" && PAIRING_RE.test(d.pairing) ? d.pairing : null; }
+// The one line the agent is given; null until the host has a pairing code, its address and its network.
+function pairLine(d) {
+  const code = draftPairing(d), host = S.setup && S.setup.host_url, n = net();
+  if (!code || !host || !n || !n.alias) return null;
+  return "Connect to my Allowit policy on Zcash. Run: azc agent setup --host " + host + " --network " + n.alias + " --pair " + location.origin + "/pair/" + code;
+}
 function draftFunding(d) { return d && typeof d.funding_zec === "string" && validZec(d.funding_zec) ? d.funding_zec : null; }
 function agentFact(k) { return k ? el("span", { title: k }, compact(k, 8, 6)) : "—"; }
+function connectedFact(k) { return k ? el("span", { title: k }, "Connected · " + compact(k, 8, 6)) : "Not connected"; }
 
 function buildSign(it) {
   return el("section", { class: "section", id: "p-approve" },
@@ -1926,9 +1942,10 @@ function buildSign(it) {
     el("div", { class: "stack contract-funding" },
       slot("setup-head", "div"),
       slot("sign-facts", "dl", { class: "facts" }),
+      slot("pair-status", "p", { class: "small muted", role: "status", "aria-live": "polite", hidden: true, style: "margin:14px 0 0" }),
       slot("blockers", "div", { class: "native-setup-blockers" }),
       el("div", { class: "btn-row" },
-        slot("copy-setup", "button", { type: "button", class: "btn", onclick: (e) => { const line = S.setup && S.setup.agent_setup_line; if (line) copyText(line, null, e.currentTarget); } }, "Copy agent setup line"),
+        slot("copy-setup", "button", { type: "button", class: "btn btn-primary", onclick: (e) => { const line = pairLine(current(it).draft); if (line) copyText(line, null, e.currentTarget); } }, "Copy agent setup line"),
         slot("sign-btn", "button", { type: "button", class: "btn btn-primary", onclick: () => openReview(current(it)) }, "Review and sign"),
         el("button", { type: "button", class: "btn btn-quiet", onclick: (e) => deleteDraft(e.currentTarget, it.draft.id) }, "Delete draft"))));
 }
@@ -1954,9 +1971,9 @@ function signBlockers(it, pol) {
   const k = custodies().find((c) => c.id === S.pick.custody);
   if (!k || !k.available) out.push("Choose a wallet kind.");
   const a = draftAgent(it.draft);
-  if (!a) out.push("Send your agent's public key in the conversation.");
-  else if (!HEX_KEY_RE.test(a)) out.push("This is not an agent key. Send it again in the conversation.");
-  else if (S.owner && a.toLowerCase() === String(S.owner.public_key).toLowerCase()) out.push("That is your owner key. Send the agent's key.");
+  if (!a) out.push("Give your agent the setup line.");
+  else if (!HEX_KEY_RE.test(a)) out.push("Your agent did not connect with a valid key. Give it the setup line again.");
+  else if (S.owner && a.toLowerCase() === String(S.owner.public_key).toLowerCase()) out.push("Your agent connected with your owner key. Give it the setup line again.");
   return out;
 }
 function fillSign(it, pol) {
@@ -1978,13 +1995,17 @@ function fillSign(it, pol) {
           onChange: (v) => { S.pick.custody = v; const c = current(it); fillPolicy(c); } })))
       : fact("Wallet kind", CUSTODY[S.pick.custody].name, "plain");
     clear(slots["sign-facts"],
-      fact("Agent public key", agentFact(agent)),
+      fact("Agent", connectedFact(agent)),
       fact("Funding amount", funding ? funding + " ZEC" : "—"),
       kind,
       wallet ? fact("Wallet", el("span", { title: wallet }, compact(wallet, 8, 6))) : null);
   }
+  // Until the agent connects: the setup line to copy (once the host has made the pairing code), and a waiting line.
+  const line = agent ? null : pairLine(d);
   slots["copy-setup"].hidden = !!agent;
-  slots["copy-setup"].disabled = !(S.setup && S.setup.agent_setup_line);
+  slots["copy-setup"].disabled = !line;
+  slots["pair-status"].hidden = !line;
+  setText(slots["pair-status"], line ? "Waiting for your agent to connect…" : "");
   const b = signBlockers(it, pol);
   const bKey = b.join("\n");
   if (slots.blockers.dataset.key !== bKey) { slots.blockers.dataset.key = bKey; clear(slots.blockers, b.length ? el("ul", {}, b.map((t) => el("li", { text: t }))) : []); }

@@ -60,10 +60,14 @@ pub struct Draft {
     /// later revision is a change the owner has not signed yet.
     #[serde(default)]
     pub signed_revision: Option<u32>,
-    /// The agent's public key (compressed secp256k1, lowercase hex), as the owner gave it in the
-    /// conversation.
+    /// The agent's public key (compressed secp256k1, lowercase hex), set when the agent pairs
+    /// with the draft (`POST /pair/{code}`).
     #[serde(default)]
     pub agent: Option<String>,
+    /// The pairing code (32 hex characters) the agent's CLI sends its public key to; the code is
+    /// the secret.
+    #[serde(default)]
+    pub pairing: Option<String>,
     /// The amount the owner means to fund the wallet with, a decimal ZEC string such as `0.01`.
     #[serde(default)]
     pub funding_zec: Option<String>,
@@ -681,11 +685,8 @@ fn read(text: &str, now: u64) -> Said {
     let mut i = 0;
     while i < toks.len() {
         let t = &toks[i];
-        if let Some(key) = agent_key(&t.raw) {
-            if said.agent.as_ref().is_some_and(|k| *k != key) {
-                said.agent_conflict = true;
-            }
-            said.agent = Some(key);
+        // An agent key in the owner's words is not read: the agent pairs with the draft.
+        if agent_key(&t.raw).is_some() {
             i += 1;
             continue;
         }
@@ -1209,6 +1210,7 @@ fn adopt(mut d: Draft, prev: &Draft, text: &str, now: u64) -> Draft {
     d.created_at = prev.created_at.clone();
     d.wallet = prev.wallet.clone();
     d.signed_revision = prev.signed_revision;
+    d.pairing = prev.pairing.clone().or(d.pairing);
     let mut conversation = prev.conversation.clone();
     conversation.push(Message {
         role: "owner".into(),
@@ -1548,7 +1550,210 @@ fn step(text: &str, previous: Option<&Draft>, now: u64, policy: &str, extra: Vec
         wallet: previous.and_then(|p| p.wallet.clone()),
         signed_revision: previous.and_then(|p| p.signed_revision),
         agent,
+        pairing: previous
+            .and_then(|p| p.pairing.clone())
+            .or_else(|| Some(new_pairing())),
         funding_zec,
+    }
+}
+
+/// A fresh pairing code: 16 random bytes in hex.
+pub fn new_pairing() -> String {
+    hex::encode(rand::random::<[u8; 16]>())
+}
+
+/// The values a drafting model gives for a policy, already checked (`gemini`): amounts in
+/// zatoshi, addresses verbatim from the owner's words or the draft.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Values {
+    pub per: Option<u64>,
+    pub daily: Option<u64>,
+    pub total: Option<u64>,
+    pub addresses: Vec<String>,
+    pub topic: Option<String>,
+    pub expires_in_days: Option<u64>,
+    pub funding_zec: Option<String>,
+}
+
+/// Whether `a` is an address `policy` can pay: a testnet t-address, or for swaps an address on
+/// another chain.
+pub fn address_for(policy: &str, a: &str) -> bool {
+    if policy == "swaps" {
+        other_chain_address(a)
+    } else {
+        t_address(a) == Some(true) && is_network_t_address(a)
+    }
+}
+
+/// The draft a drafting model's full `v` makes for `policy`, as the next revision of `previous`
+/// when given: unsaid values take the policy's defaults with a note, as the reader's drafts do.
+/// The reply is the model's; the conversation keeps the owner's `text`.
+pub fn draft_from_values(
+    policy: &str,
+    v: &Values,
+    text: &str,
+    reply_text: &str,
+    previous: Option<&Draft>,
+    now: u64,
+) -> Draft {
+    let mut params = default_params(policy, now);
+    // A signed draft keeps the rules it starts from for what the values leave out.
+    if let Some(p) = previous.filter(|p| p.policy_id == policy && p.wallet.is_some()) {
+        params = p.params.clone();
+    }
+    let mut notes = Vec::new();
+    let (per_k, daily_k, total_k, dest_k) = keys_of(policy);
+    if let Some(z) = v.per {
+        params.insert(per_k.into(), json!(z));
+    }
+    if let (Some(k), Some(z)) = (daily_k, v.daily) {
+        params.insert(k.into(), json!(z));
+    }
+    if let Some(z) = v.total {
+        params.insert(total_k.into(), json!(z));
+    }
+    if let Some(k) = daily_k
+        && v.daily.is_none()
+    {
+        let floor = v.per.unwrap_or_default();
+        if int(&params, k) < floor {
+            params.insert(k.into(), json!(floor));
+        }
+        if let Some(t) = v.total.filter(|t| int(&params, k) > *t) {
+            params.insert(k.into(), json!(t));
+        }
+        notes.push(format!("{NOTE_DAILY}: set to {}.", zec(int(&params, k))));
+    }
+    if v.total.is_none() {
+        let floor = daily_k
+            .map(|k| int(&params, k))
+            .unwrap_or_default()
+            .max(int(&params, per_k));
+        if int(&params, total_k) < floor {
+            params.insert(total_k.into(), json!(floor));
+        }
+        notes.push(format!(
+            "{NOTE_TOTAL}: set to {}.",
+            zec(int(&params, total_k))
+        ));
+    }
+    if v.per.is_none() {
+        let cap = daily_k
+            .map(|k| int(&params, k))
+            .unwrap_or(u64::MAX)
+            .min(int(&params, total_k));
+        if int(&params, per_k) > cap {
+            params.insert(per_k.into(), json!(cap));
+        }
+        notes.insert(
+            0,
+            format!("{NOTE_PER}: set to {}.", zec(int(&params, per_k))),
+        );
+    }
+    let per_v = int(&params, per_k);
+    let total_v = int(&params, total_k);
+    if let Some(k) = daily_k {
+        let daily_v = int(&params, k);
+        if per_v > daily_v {
+            notes.push(format!(
+                "The per-payment limit is above the daily limit: no payment above {} can go through.",
+                zec(daily_v)
+            ));
+        }
+        if daily_v > total_v {
+            notes.push(format!(
+                "The daily limit is above the total limit: the agent stops at {} in all.",
+                zec(total_v)
+            ));
+        }
+        params.insert(
+            "daily_volume_limit".into(),
+            json!(daily_v.saturating_add(daily_v / 2)),
+        );
+    } else if per_v > total_v {
+        notes.push(format!(
+            "The per-payment limit is above the total limit: the agent stops at {} in all.",
+            zec(total_v)
+        ));
+    }
+    let mut addrs = Vec::new();
+    for a in &v.addresses {
+        push_new(&mut addrs, a);
+    }
+    params.insert(dest_k.into(), json!(addrs));
+    if addrs.is_empty() {
+        notes.push(match policy {
+            "swaps" => format!(
+                "{NOTE_DEST}: add your payout addresses on the other chain before signing."
+            ),
+            "reports" => format!(
+                "{NOTE_DEST}: add the seller's t-address before signing; the agent can pay no one yet."
+            ),
+            _ => format!(
+                "{NOTE_DEST}: add the vendor's t-address before signing; the agent can pay no one yet."
+            ),
+        });
+    }
+    if policy == "reports" {
+        match v.topic.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+            Some(t) => {
+                params.insert(
+                    "question".into(),
+                    json!(format!("Does this report cover {t}?")),
+                );
+                params.insert("topic".into(), json!(t));
+            }
+            None => notes.push(format!(
+                "{NOTE_TOPIC}: the agent may buy reports on any subject the seller lists."
+            )),
+        }
+    }
+    if params.contains_key("expires_at") {
+        match v.expires_in_days {
+            Some(n) => {
+                params.insert("expires_at".into(), json!(now + n * DAY));
+            }
+            None => notes.push(format!(
+                "{NOTE_EXPIRY}: the permission ends on {}.",
+                date(int(&params, "expires_at"))
+            )),
+        }
+    }
+    let stamp = rfc3339(now);
+    let mut conversation = previous.map(|p| p.conversation.clone()).unwrap_or_default();
+    conversation.push(Message {
+        role: "owner".into(),
+        text: text.trim().to_string(),
+        read_as: None,
+    });
+    conversation.push(Message {
+        role: "allowit".into(),
+        text: reply_text.to_string(),
+        read_as: None,
+    });
+    Draft {
+        id: previous
+            .map(|p| p.id.clone())
+            .unwrap_or_else(|| format!("d_{}", hex::encode(rand::random::<[u8; 4]>()))),
+        title: title(policy, &params),
+        revision: previous.map_or(1, |p| p.revision + 1),
+        created_at: previous.map_or_else(|| stamp.clone(), |p| p.created_at.clone()),
+        updated_at: stamp,
+        workflow: workflow(policy, &params),
+        policy_id: policy.to_string(),
+        params,
+        notes,
+        conversation,
+        wallet: previous.and_then(|p| p.wallet.clone()),
+        signed_revision: previous.and_then(|p| p.signed_revision),
+        agent: previous.and_then(|p| p.agent.clone()),
+        pairing: previous
+            .and_then(|p| p.pairing.clone())
+            .or_else(|| Some(new_pairing())),
+        funding_zec: v
+            .funding_zec
+            .clone()
+            .or_else(|| previous.and_then(|p| p.funding_zec.clone())),
     }
 }
 
@@ -1877,6 +2082,13 @@ impl DraftStore {
         self.drafts.iter().find(|d| d.id == id)
     }
 
+    /// The draft with pairing code `code`.
+    pub fn by_pairing(&self, code: &str) -> Option<&Draft> {
+        self.drafts
+            .iter()
+            .find(|d| d.pairing.as_deref() == Some(code))
+    }
+
     /// The draft linked to `wallet`, if any.
     pub fn linked_to(&self, wallet: &str) -> Option<&Draft> {
         self.drafts
@@ -1962,52 +2174,6 @@ mod tests {
     const AGENT: &str = "027b1bb2e26f695993ff58f2c4bba0ac10e17e655a915ed1794239d873314a2c2d";
 
     #[test]
-    fn the_agent_key_is_found_anywhere() {
-        let d = draft(
-            &format!(
-                "Swap up to 0.01 ZEC a day. The agent is {}.",
-                AGENT.to_uppercase()
-            ),
-            None,
-            NOW,
-        );
-        assert_eq!(d.agent.as_deref(), Some(AGENT));
-        assert_eq!(d.funding_zec, None);
-        assert!(
-            d.conversation[1]
-                .text
-                .ends_with(" Agent key 027b…2d noted.")
-        );
-        // A key alone starts a draft; a string that is not a key is no key.
-        let d = draft(&format!("agent {AGENT}"), None, NOW);
-        assert_eq!(d.agent.as_deref(), Some(AGENT));
-        let not_a_key = format!("04{}", &AGENT[2..]);
-        assert_eq!(agent_key(&not_a_key), None);
-        assert_eq!(agent_key(&AGENT[..64]), None);
-    }
-
-    #[test]
-    fn key_limits_and_funding_in_one_sentence() {
-        let d = draft(
-            &format!(
-                "Buy research reports up to 0.002 each from {SELLER}, agent key {AGENT}, fund 0.01"
-            ),
-            None,
-            NOW,
-        );
-        assert_eq!(d.policy_id, "reports");
-        assert_eq!(d.agent.as_deref(), Some(AGENT));
-        assert_eq!(d.funding_zec.as_deref(), Some("0.01"));
-        assert_eq!(d.params["report_limit"], 200_000);
-        assert_eq!(d.params["evidence_sellers"], json!([SELLER]));
-        let reply = &d.conversation[1].text;
-        assert!(
-            reply.ends_with(" Agent key 027b…2d noted. Funding: 0.01 ZEC."),
-            "{reply}"
-        );
-    }
-
-    #[test]
     fn funding_never_becomes_a_limit() {
         for (text, fund) in [
             (
@@ -2039,123 +2205,25 @@ mod tests {
         assert_eq!(d4.params, d.params);
     }
 
-    #[test]
-    fn a_follow_up_keeps_the_agent_and_the_funding() {
-        let d = draft(
-            &format!("Swap up to 0.01 ZEC a day, agent {AGENT}, fund 0.02"),
-            None,
-            NOW,
-        );
-        let d2 = draft("Make it 0.1 in total", Some(&d), NOW);
-        assert_eq!(d2.agent.as_deref(), Some(AGENT));
-        assert_eq!(d2.funding_zec.as_deref(), Some("0.02"));
-        assert!(!d2.conversation[3].text.contains("Agent key"));
-        assert!(!d2.conversation[3].text.contains("Funding"));
-        let other = fresh_key();
-        let d3 = draft(&format!("agent {other}, top up 0.05"), Some(&d2), NOW);
-        assert_eq!(d3.agent.as_deref(), Some(other.as_str()));
-        assert_eq!(d3.funding_zec.as_deref(), Some("0.05"));
-    }
-
-    #[test]
-    fn two_agent_keys_in_one_message_change_nothing() {
-        let other = fresh_key();
-        // A new draft: neither key is taken.
-        let d = draft(
-            &format!("Swap up to 0.01 ZEC a day, agent {AGENT} or {other}"),
-            None,
-            NOW,
-        );
-        assert_eq!(d.agent, None);
-        assert!(d.notes.iter().any(|n| n == NOTE_ONE_KEY));
-        // A follow-up: the draft keeps its agent, whichever key comes last.
-        let d = draft(
-            &format!("Swap up to 0.01 ZEC a day, agent {AGENT}"),
-            None,
-            NOW,
-        );
-        let d2 = draft(&format!("use {other} instead of {AGENT}"), Some(&d), NOW);
-        assert_eq!(d2.agent.as_deref(), Some(AGENT));
-        assert!(d2.notes.iter().any(|n| n == NOTE_ONE_KEY));
-        assert!(!d2.conversation[3].text.contains("Agent key"));
-        // The same key twice is one key.
-        let d3 = draft(&format!("agent {other}, yes {other}"), Some(&d), NOW);
-        assert_eq!(d3.agent.as_deref(), Some(other.as_str()));
-        assert!(!d3.notes.iter().any(|n| n == NOTE_ONE_KEY));
-        // The note is about one message only.
-        let d4 = draft("Make it 0.1 in total", Some(&d2), NOW);
-        assert!(!d4.notes.iter().any(|n| n == NOTE_ONE_KEY));
-    }
-
-    #[test]
-    fn same_money_compares_amounts_by_role() {
-        let a = draft(
-            &format!("Pay vendors up to 0.005 each, agent {AGENT}"),
-            None,
-            NOW,
-        );
-        let mut b = a.clone();
-        assert!(same_money(&a, &b));
-        b.params.insert("topic".into(), json!("x"));
-        assert!(same_money(&a, &b));
-        b.funding_zec = Some("30".into());
-        assert!(!same_money(&a, &b));
-        let mut c = a.clone();
-        c.agent = None;
-        assert!(!same_money(&a, &c));
-        let z = draft("Swap up to 500000 zats a day", None, NOW);
-        let big = draft("Swap up to 500000 ZEC a day", None, NOW);
-        assert!(!same_money(&z, &big));
-    }
-
-    #[test]
-    fn a_policy_switch_keeps_the_agent_and_the_funding() {
-        let d = draft(
-            &format!("Pay vendors up to 0.005 each, agent {AGENT}"),
-            None,
-            NOW,
-        );
-        let d2 = draft("fund 0.01", Some(&d), NOW);
-        let d3 = draft("Switch to swaps instead", Some(&d2), NOW);
-        assert_eq!(d3.policy_id, "swaps");
-        assert_eq!(d3.agent.as_deref(), Some(AGENT));
-        assert_eq!(d3.funding_zec.as_deref(), Some("0.01"));
-    }
-
-    #[test]
-    fn a_signed_draft_keeps_its_agent_but_takes_a_top_up() {
-        let mut d = draft(
-            &format!("Pay vendors up to 0.005 each, agent {AGENT}"),
-            None,
-            NOW,
-        );
-        d.wallet = Some(SELLER.into());
-        d.signed_revision = Some(d.revision);
-        let other = fresh_key();
-        let d2 = draft(&format!("agent {other}, top up 0.05"), Some(&d), NOW);
-        assert_eq!(d2.agent.as_deref(), Some(AGENT));
-        assert_eq!(d2.funding_zec.as_deref(), Some("0.05"));
-        assert!(d2.notes.iter().any(|n| n.contains("keeps its agent")));
-        assert!(!d2.conversation[3].text.contains("Agent key"));
-    }
-
     /// A fresh valid compressed key, hex.
     fn fresh_key() -> String {
         allowit_zcash::keys::KeyPair::generate().public().to_hex()
     }
 
+    /// An agent key in the owner's words is not read: the agent pairs with the draft. Funding
+    /// is still read.
     #[test]
-    fn the_owners_key_is_refused_with_a_note() {
-        let mut d = draft(
-            &format!("Swap up to 0.01 ZEC a day, agent {AGENT}"),
+    fn agent_keys_in_the_words_are_not_read() {
+        let other = fresh_key();
+        let d = draft(
+            &format!("Swap up to 0.01 ZEC a day, agent {AGENT} or {other}, fund 0.02"),
             None,
             NOW,
         );
-        let text = format!("agent {AGENT}");
-        refuse_agent(&mut d, AGENT, None, &text);
         assert_eq!(d.agent, None);
-        assert!(d.notes.iter().any(|n| n == NOTE_OWN_KEY));
-        assert!(!d.conversation[1].text.contains("Agent key"));
+        assert_eq!(d.funding_zec.as_deref(), Some("0.02"));
+        assert!(d.pairing.as_ref().is_some_and(|p| p.len() == 32));
+        assert_eq!(draft_at(&format!("agent {AGENT}"), None, NOW), None);
     }
 
     #[test]

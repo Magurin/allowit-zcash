@@ -222,6 +222,10 @@ enum AgentCmd {
     Setup {
         #[arg(long, default_value = "agent")]
         name: String,
+        /// The owner's pairing link (`http://127.0.0.1:8403/pair/<code>`): sends the agent's
+        /// public key to the owner's policy draft, so the owner types no key.
+        #[arg(long)]
+        pair: Option<String>,
     },
     /// Reads the wallet's public view: the server key the host reports, the policy, the state
     /// and the commands to pay with; for Custody Z, the share import while the share is missing.
@@ -882,6 +886,33 @@ fn pay_commands(policy_id: &str, agent: &str, wallet: &str, flags: &str) -> Vec<
     }
 }
 
+/// Sends the agent's public key to the owner's pairing link; the policy's title on success.
+fn pair_with_owner(url: &str, public_key: &str) -> Result<String> {
+    let url = url.trim();
+    if !(url.starts_with("http://") || url.starts_with("https://")) || !url.contains("/pair/") {
+        anyhow::bail!("a pairing link looks like http://127.0.0.1:8403/pair/<code>");
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(10)))
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let mut resp = agent
+        .post(url)
+        .send_json(json!({ "public_key": public_key }))
+        .context("the owner's console did not answer")?;
+    let status = resp.status().as_u16();
+    let v: Value = resp.body_mut().read_json().unwrap_or(Value::Null);
+    if !(200..300).contains(&status) {
+        let msg = v["message"]
+            .as_str()
+            .or_else(|| v["error"].as_str())
+            .unwrap_or("no reason given");
+        anyhow::bail!("the console refused (HTTP {status}): {msg}");
+    }
+    Ok(v["policy"].as_str().unwrap_or("policy").to_string())
+}
+
 fn agent_cmd(
     j: bool,
     host: &HostClient,
@@ -890,7 +921,7 @@ fn agent_cmd(
     cmd: AgentCmd,
 ) -> Result<()> {
     match cmd {
-        AgentCmd::Setup { name } => {
+        AgentCmd::Setup { name, pair } => {
             store_key_name(&name)?;
             let path = keys.dir.join(format!("{name}.key"));
             let created = !path.exists();
@@ -899,6 +930,12 @@ fn agent_cmd(
             } else {
                 keys.load(&path.display().to_string())?
             };
+            if let Some(url) = &pair {
+                match pair_with_owner(url, &k.public().to_hex()) {
+                    Ok(title) => eprintln!("Connected to the owner's policy: {title}"),
+                    Err(e) => eprintln!("Pairing failed: {e:#}"),
+                }
+            }
             // Shown when the host answers; the key is made without it.
             let server_key = host.announced_server().ok();
             let v = json!({
@@ -1151,8 +1188,20 @@ mod tests {
         use clap::Parser;
         let c = Cli::try_parse_from(["azc", "agent", "setup", "--host", "http://h:1"]).unwrap();
         assert!(
-            matches!(c.cmd, Cmd::Agent { cmd: AgentCmd::Setup { ref name } } if name == "agent")
+            matches!(c.cmd, Cmd::Agent { cmd: AgentCmd::Setup { ref name, pair: None } } if name == "agent")
         );
+        let c = Cli::try_parse_from([
+            "azc",
+            "agent",
+            "setup",
+            "--pair",
+            "http://127.0.0.1:8403/pair/00ff",
+        ])
+        .unwrap();
+        assert!(matches!(
+            c.cmd,
+            Cmd::Agent { cmd: AgentCmd::Setup { pair: Some(ref u), .. } } if u.ends_with("/pair/00ff")
+        ));
         let c = Cli::try_parse_from(["azc", "--json", "agent", "help", "t2W", "--agent", "a2"])
             .unwrap();
         assert!(c.json);

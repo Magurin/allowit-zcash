@@ -285,8 +285,8 @@ struct App {
     session: Mutex<Option<HostClient>>,
     /// The owner's policy drafts, kept in `drafts.json` in the key store.
     drafts: Mutex<DraftStore>,
-    /// The model that restates the owner's words for the reader (Overpay or Gemini), when the
-    /// environment names one.
+    /// The model that drafts the policy from the owner's words (Gemini), when the environment
+    /// names a key.
     model: Option<Arc<dyn gemini::Model>>,
 }
 
@@ -406,6 +406,7 @@ fn router(app: Shared) -> Router {
         .route("/owner/drafts/{id}/messages", post(draft_message))
         .route("/owner/drafts/{id}/wallet", post(link_draft))
         .route("/owner/drafts/{id}/delete", post(delete_draft))
+        .route("/pair/{code}", post(pair_agent))
         .fallback(|| async { ConsoleError::new(404, "not_found", "no such page") })
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
@@ -1162,42 +1163,17 @@ async fn with_drafts<T: Send + 'static>(
     .await
 }
 
-/// The owner's message restated by the console's model for the reader, off the async threads;
-/// none without a model or when its restatement is refused (`gemini::restate` logs why).
-async fn restated(app: &Shared, text: &str, current: Option<Draft>) -> Option<String> {
+/// The draft the console's model makes of the owner's `text`, off the async threads; none
+/// without a model or when its answer is refused (`gemini::draft` logs why).
+async fn drafted(app: &Shared, text: &str, current: Option<Draft>) -> Option<Draft> {
     let model = app.model.clone()?;
     let text = text.to_string();
-    tokio::task::spawn_blocking(move || gemini::restate(&*model, &text, current.as_ref()))
-        .await
-        .ok()
-        .flatten()
-}
-
-/// The draft the reader makes of the owner's `text`, with the model's restatement as help; the
-/// conversation keeps the owner's own words.
-///
-/// When the owner's words alone make a draft, the restatement's draft is taken only if it agrees
-/// with it on every amount, address, the funding and the agent (`drafts::same_money`): the model
-/// may change the topic or the policy, never a number's unit or role. When the owner's words alone
-/// make none, the restatement's draft is taken (`gemini::restate` refused any value the owner did
-/// not give) and the conversation shows what was read in their place.
-fn read_owner(text: &str, restated: Option<&str>, previous: Option<&Draft>) -> Option<Draft> {
-    let own = draft_from_text(text, previous);
-    let Some(r) = restated else {
-        return own;
-    };
-    match (own, draft_from_text(r, previous)) {
-        (Some(o), Some(mut d)) if drafts::same_money(&o, &d) => {
-            drafts::keep_owner_words(&mut d, text, r);
-            Some(d)
-        }
-        (Some(o), _) => Some(o),
-        (None, Some(mut d)) => {
-            drafts::keep_owner_words(&mut d, text, r);
-            Some(d)
-        }
-        (None, None) => None,
-    }
+    tokio::task::spawn_blocking(move || {
+        gemini::draft(&*model, &text, current.as_ref(), crate::now())
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 fn draft_json(d: Draft) -> Json<Value> {
@@ -1212,7 +1188,7 @@ async fn list_drafts(State(app): State<Shared>) -> Result<Json<Value>, ConsoleEr
 async fn new_draft(State(app): State<Shared>, b: Bytes) -> Result<Json<Value>, ConsoleError> {
     let text = draft_text(&b)?;
     let own = app.owner.public().to_hex();
-    let restated = restated(&app, &text, None).await;
+    let drafted = drafted(&app, &text, None).await;
     let d = with_drafts(&app, move |s| {
         if s.unsigned_len() >= drafts::MAX_DRAFTS {
             return Err(refuse(
@@ -1224,7 +1200,10 @@ async fn new_draft(State(app): State<Shared>, b: Bytes) -> Result<Json<Value>, C
                 ),
             ));
         }
-        let mut d = read_owner(&text, restated.as_deref(), None).ok_or_else(not_understood)?;
+        let mut d = match drafted {
+            Some(d) => d,
+            None => draft_from_text(&text, None).ok_or_else(not_understood)?,
+        };
         drafts::refuse_agent(&mut d, &own, None, &text);
         s.put(d.clone())?;
         Ok(d)
@@ -1237,8 +1216,79 @@ async fn get_draft(
     State(app): State<Shared>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ConsoleError> {
-    let d = with_drafts(&app, move |s| s.get(&id).cloned().ok_or_else(no_draft)).await?;
+    let d = with_drafts(&app, move |s| {
+        let mut d = s.get(&id).cloned().ok_or_else(no_draft)?;
+        // A draft from before pairing gets its code at its first read.
+        if d.pairing.is_none() {
+            d.pairing = Some(drafts::new_pairing());
+            s.put(d.clone())?;
+        }
+        Ok(d)
+    })
+    .await?;
     Ok(draft_json(d))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PairBody {
+    public_key: String,
+}
+
+/// The agent's CLI pairs with a draft (`azc agent setup --pair <url>`): the draft takes the
+/// agent's public key. The code in the path is the secret; the request needs no browser
+/// `Origin`, only the console's own `Host` and a small JSON body.
+async fn pair_agent(
+    State(app): State<Shared>,
+    Path(code): Path<String>,
+    b: Bytes,
+) -> Result<Json<Value>, ConsoleError> {
+    let PairBody { public_key } = draft_body(&b)?;
+    let key = public_key.trim().to_ascii_lowercase();
+    let valid = key.len() == 66
+        && (key.starts_with("02") || key.starts_with("03"))
+        && PubKey::from_hex(&key).is_ok();
+    if !valid {
+        return Err(ConsoleError::new(
+            400,
+            "bad_key",
+            "public_key is a compressed public key in hex (66 characters, 02 or 03 first)",
+        ));
+    }
+    if key == app.owner.public().to_hex().to_ascii_lowercase() {
+        return Err(ConsoleError::new(
+            400,
+            "own_key",
+            "that is the owner's key, not the agent's",
+        ));
+    }
+    let title = with_drafts(&app, move |s| {
+        let mut d = s
+            .by_pairing(&code)
+            .cloned()
+            .ok_or_else(|| refuse(404, "no_pairing", "no policy draft has that pairing code"))?;
+        if d.wallet.is_some() {
+            return Err(draft_signed());
+        }
+        match d.agent.as_deref() {
+            Some(a) if a == key => {}
+            Some(_) => {
+                return Err(refuse(
+                    409,
+                    "agent_set",
+                    "another agent is already connected to this policy",
+                ));
+            }
+            None => {
+                d.agent = Some(key);
+                d.updated_at = drafts::rfc3339(crate::now());
+                s.put(d.clone())?;
+            }
+        }
+        Ok(d.title)
+    })
+    .await?;
+    Ok(Json(json!({ "ok": true, "policy": title })))
 }
 
 async fn draft_message(
@@ -1275,7 +1325,7 @@ async fn draft_message(
     {
         basis.params = p;
     }
-    let restated = restated(&app, &text, Some(basis)).await;
+    let drafted = drafted(&app, &text, Some(basis.clone())).await;
     let d = with_drafts(&app, move |s| {
         let mut prev = s.get(&id).cloned().ok_or_else(no_draft)?;
         // An unsigned proposal is still pending: the next message changes the proposal, so its
@@ -1285,8 +1335,11 @@ async fn draft_message(
         {
             prev.params = p;
         }
-        let mut d =
-            read_owner(&text, restated.as_deref(), Some(&prev)).ok_or_else(not_understood)?;
+        // The model's draft stands only if the draft did not change while it was asked.
+        let mut d = match drafted.filter(|_| prev.revision == basis.revision) {
+            Some(d) => d,
+            None => draft_from_text(&text, Some(&prev)).ok_or_else(not_understood)?,
+        };
         // The owner's own key is never the agent's.
         drafts::refuse_agent(&mut d, &own, prev.agent.as_deref(), &text);
         s.put(d.clone())?;
@@ -1644,7 +1697,7 @@ pub async fn serve(
     });
     if let Some(m) = &app.model {
         println!(
-            "owner's words are restated by {} before the reader reads them",
+            "policies are drafted by {} from the owner's words (the owner's text goes to Google)",
             m.name()
         );
     }
@@ -2815,53 +2868,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(keys.dir.parent().unwrap());
     }
 
-    /// The owner's own key is refused as the agent's, in a new draft and in a follow-up; the
-    /// agent's key given earlier stays.
-    #[tokio::test]
-    async fn the_owners_own_key_is_not_the_agents() {
-        let keys = temp_store("drafts-own");
-        let (app, owner) = test_app_in(keys.clone());
-        let own = owner.public().to_hex();
-        let text = format!(
-            "Swap up to 0.01 ZEC a day, agent key {}",
-            own.to_uppercase()
-        );
-        let (s, _, v) = send(&app, post_json("/owner/drafts", &text_body(&text))).await;
-        assert_eq!(s, StatusCode::OK, "{v}");
-        let d = v["draft"].clone();
-        assert_eq!(d["agent"], Value::Null);
-        assert!(
-            d["notes"]
-                .as_array()
-                .unwrap()
-                .contains(&json!(drafts::NOTE_OWN_KEY)),
-            "{d}"
-        );
-        assert!(
-            !d["conversation"][1]["text"]
-                .as_str()
-                .unwrap()
-                .contains("Agent key")
-        );
-        let id = d["id"].as_str().unwrap().to_string();
-
-        let agent = KeyPair::generate().public().to_hex();
-        let msg = |t: String| post_json(&format!("/owner/drafts/{id}/messages"), &text_body(&t));
-        let (_, _, v) = send(&app, msg(format!("The agent is {agent}"))).await;
-        assert_eq!(v["draft"]["agent"], json!(agent), "{v}");
-        let (_, _, v) = send(&app, msg(format!("Use {own} as the agent, fund 0.01"))).await;
-        let d = v["draft"].clone();
-        assert_eq!(d["agent"], json!(agent), "{d}");
-        assert_eq!(d["funding_zec"], "0.01");
-        assert!(
-            d["notes"]
-                .as_array()
-                .unwrap()
-                .contains(&json!(drafts::NOTE_OWN_KEY))
-        );
-        let _ = std::fs::remove_dir_all(keys.dir.parent().unwrap());
-    }
-
     /// A model whose answer is a function of its input; no network.
     struct Says(fn(&str) -> Result<String>);
 
@@ -2882,100 +2888,46 @@ mod tests {
         Arc::new(a)
     }
 
-    /// The reader reads the model's restatement; the conversation keeps the owner's words; a
-    /// follow-up may name the draft's own address.
+    /// With a model, its draft and its reply stand; a follow-up shows it the current draft.
     #[tokio::test]
-    async fn the_models_restatement_is_read_and_the_owners_words_kept() {
+    async fn the_model_drafts_the_policy() {
         let (app, _) = test_app_in(temp_store("model-ok"));
         let app = with_model(
             app,
             Says(|input| {
-                let s = if input.contains("Current policy") {
-                    format!("Remove {SELLER}.")
+                let per = if input.contains("Current draft: policy invoices") {
+                    0.001
                 } else {
-                    format!(
-                        "Buy research reports about vault risk, at most 0.002 ZEC per payment, only from {SELLER}."
-                    )
+                    0.005
                 };
-                Ok(json!({ "sentence": s }).to_string())
+                Ok(
+                    json!({ "policy": "invoices", "per_payment_zec": per, "total_zec": 0.05,
+                    "addresses": [], "reply": "The agent may pay invoices. Which vendor?" })
+                    .to_string(),
+                )
             }),
         );
-        let owner = format!("vault risk research for my bot, .002 tops, seller {SELLER} please");
-        let (s, _, v) = send(&app, post_json("/owner/drafts", &text_body(&owner))).await;
+        let (s, _, v) = send(
+            &app,
+            post_json("/owner/drafts", &text_body("bills, 0.005 each")),
+        )
+        .await;
         assert_eq!(s, StatusCode::OK, "{v}");
-        let d = &v["draft"];
-        assert_eq!(d["policy_id"], "reports");
-        assert_eq!(d["params"]["topic"], "vault risk");
-        assert_eq!(d["params"]["report_limit"], 200_000);
-        assert_eq!(d["params"]["evidence_sellers"], json!([SELLER]));
-        assert_eq!(d["conversation"][0]["text"], owner.as_str());
-        assert!(
-            d["conversation"][0]["read_as"]
-                .as_str()
-                .unwrap()
-                .starts_with("Buy research")
+        let d = v["draft"].clone();
+        assert_eq!(d["params"]["payment_limit"], 500_000);
+        assert_eq!(
+            d["conversation"][1]["text"],
+            "The agent may pay invoices. Which vendor?"
         );
         let id = d["id"].as_str().unwrap();
         let (s, _, v) = send(
             &app,
-            post_json(
-                &format!("/owner/drafts/{id}/messages"),
-                &text_body("drop that seller"),
-            ),
+            post_json(&format!("/owner/drafts/{id}/messages"), &text_body("less")),
         )
         .await;
         assert_eq!(s, StatusCode::OK, "{v}");
-        assert_eq!(v["draft"]["params"]["evidence_sellers"], json!([]));
-        assert_eq!(v["draft"]["conversation"][2]["text"], "drop that seller");
-    }
-
-    /// A restatement that keeps every number but changes its unit or role is not read: the
-    /// owner's own words make the draft.
-    #[test]
-    fn a_restatement_that_swaps_units_is_not_read() {
-        let owner = "Swap ZEC to USDC, 500000 zats a day for 30 days";
-        let own = draft_from_text(owner, None).expect("the owner's words alone read");
-        let r = "Swap ZEC to USDC, at most 500000 ZEC a day, fund 30 ZEC.";
-        assert_eq!(
-            gemini::invented(r, &[owner]),
-            None,
-            "values_in alone lets it pass"
-        );
-        let d = read_owner(owner, Some(r), None).unwrap();
-        assert_eq!(d.params["daily_spending_limit"], 500_000);
-        assert_eq!(d.params, own.params);
-        assert_eq!(d.funding_zec, None);
-        assert_eq!(d.conversation[0].text, owner);
-        assert_eq!(d.conversation[0].read_as, None);
-    }
-
-    /// A restatement that agrees on every amount and address may add what the owner's words
-    /// left unread, such as the topic.
-    #[test]
-    fn a_matching_restatement_is_read() {
-        let owner = format!("research reports, up to 0.002 each, seller {SELLER}, vault risk pls");
-        let r = format!(
-            "Buy research reports about vault risk, at most 0.002 ZEC per report, only from {SELLER}."
-        );
-        let own = draft_from_text(&owner, None).unwrap();
-        let d = read_owner(&owner, Some(&r), None).unwrap();
-        assert!(drafts::same_money(&own, &d));
-        assert_eq!(d.params["topic"], "vault risk");
-        assert_eq!(d.conversation[0].text, owner);
-        assert_eq!(d.conversation[0].read_as.as_deref(), Some(r.as_str()));
-    }
-
-    /// Owner's words the reader cannot read alone: the restatement makes the draft and the
-    /// conversation keeps what was read in their place.
-    #[test]
-    fn an_unread_message_falls_back_to_the_restatement_and_shows_it() {
-        let owner = "my bot should get the usual small budget, a cent a day";
-        assert!(draft_from_text(owner, None).is_none());
-        let r = "Pay invoices, at most 0.01 ZEC a day.";
-        let d = read_owner(owner, Some(r), None).unwrap();
-        assert_eq!(d.conversation[0].text, owner);
-        assert_eq!(d.conversation[0].read_as.as_deref(), Some(r));
-        assert!(read_owner(owner, None, None).is_none());
+        assert_eq!(v["draft"]["params"]["payment_limit"], 100_000);
+        assert_eq!(v["draft"]["revision"], 2);
     }
 
     /// A failing model, or one that invents a value, leaves the owner's words to the reader;
@@ -2987,19 +2939,117 @@ mod tests {
         let (s, _, v) = send(&app, post_json("/owner/drafts", &text_body(EXAMPLES[2]))).await;
         assert_eq!(s, StatusCode::OK, "{v}");
         assert_eq!(v["draft"]["policy_id"], "swaps");
-        assert_eq!(v["draft"]["conversation"][0]["read_as"], Value::Null);
         let (s, _, v) = send(&app, post_json("/owner/drafts", &text_body("hi"))).await;
         assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{v}");
 
         let (app, _) = test_app_in(temp_store("model-forge"));
         let app = with_model(
             app,
-            Says(|_| Ok(r#"{"sentence": "Swap ZEC, 5 ZEC a day."}"#.into())),
+            Says(|_| {
+                Ok(
+                    json!({ "policy": "swaps", "daily_zec": 5, "addresses": ["0xdeadbeef"],
+                    "reply": "ok" })
+                    .to_string(),
+                )
+            }),
         );
         let (s, _, v) = send(&app, post_json("/owner/drafts", &text_body(EXAMPLES[2]))).await;
         assert_eq!(s, StatusCode::OK, "{v}");
         assert_eq!(v["draft"]["params"]["daily_spending_limit"], 1_000_000);
-        assert_eq!(v["draft"]["conversation"][0]["read_as"], Value::Null);
+        assert_ne!(v["draft"]["conversation"][1]["text"], "ok");
+    }
+
+    /// The agent's CLI pairs with a draft by its code, without a browser Origin.
+    #[tokio::test]
+    async fn the_agent_pairs_with_a_draft() {
+        let keys = temp_store("pair");
+        let (app, owner) = test_app_in(keys.clone());
+        let (_, _, v) = send(&app, post_json("/owner/drafts", &text_body(EXAMPLES[0]))).await;
+        let d = v["draft"].clone();
+        let id = d["id"].as_str().unwrap().to_string();
+        let code = d["pairing"].as_str().unwrap().to_string();
+        assert_eq!(code.len(), 32);
+        let pair = |code: &str, key: &str| {
+            post_json(
+                &format!("/pair/{code}"),
+                &json!({ "public_key": key }).to_string(),
+            )
+        };
+        let agent = KeyPair::generate().public().to_hex();
+
+        let (s, _, v) = send(&app, pair("00", &agent)).await;
+        assert_eq!(
+            (s, v["error"].clone()),
+            (StatusCode::NOT_FOUND, json!("no_pairing"))
+        );
+        let own = owner.public().to_hex();
+        let (s, _, v) = send(&app, pair(&code, &own)).await;
+        assert_eq!(
+            (s, v["error"].clone()),
+            (StatusCode::BAD_REQUEST, json!("own_key"))
+        );
+        let (s, _, v) = send(&app, pair(&code, "02zz")).await;
+        assert_eq!(
+            (s, v["error"].clone()),
+            (StatusCode::BAD_REQUEST, json!("bad_key"))
+        );
+        let (s, _, v) = send(
+            &app,
+            post_json(
+                &format!("/pair/{code}"),
+                &json!({ "public_key": agent, "x": 1 }).to_string(),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
+
+        // No Origin header: the request is the CLI's.
+        let (s, _, v) = send(&app, pair(&code, &agent)).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["policy"], d["title"]);
+        let (_, _, v) = send(&app, get(&format!("/owner/drafts/{id}"))).await;
+        assert_eq!(v["draft"]["agent"], json!(agent));
+        // The same agent again is fine; another one is refused.
+        let (s, _, _) = send(&app, pair(&code, &agent)).await;
+        assert_eq!(s, StatusCode::OK);
+        let other = KeyPair::generate().public().to_hex();
+        let (s, _, v) = send(&app, pair(&code, &other)).await;
+        assert_eq!(
+            (s, v["error"].clone()),
+            (StatusCode::CONFLICT, json!("agent_set"))
+        );
+
+        // A signed draft takes no agent.
+        let (_, _, v) = send(&app, post_json("/owner/drafts", &text_body(EXAMPLES[1]))).await;
+        let mut d2: Draft = serde_json::from_value(v["draft"].clone()).unwrap();
+        d2.wallet = Some("t2Wallet".into());
+        let code2 = d2.pairing.clone().unwrap();
+        app.drafts.lock().unwrap().put(d2).unwrap();
+        let (s, _, v) = send(&app, pair(&code2, &other)).await;
+        assert_eq!(
+            (s, v["error"].clone()),
+            (StatusCode::CONFLICT, json!("draft_signed"))
+        );
+        let _ = std::fs::remove_dir_all(keys.dir.parent().unwrap());
+    }
+
+    /// A draft saved before pairing gets its code at its first read.
+    #[tokio::test]
+    async fn an_older_draft_gets_a_pairing_code() {
+        let keys = temp_store("pair-old");
+        let (app, _) = test_app_in(keys.clone());
+        let (_, _, v) = send(&app, post_json("/owner/drafts", &text_body(EXAMPLES[0]))).await;
+        let mut d: Draft = serde_json::from_value(v["draft"].clone()).unwrap();
+        d.pairing = None;
+        let id = d.id.clone();
+        app.drafts.lock().unwrap().put(d).unwrap();
+        let (_, _, v) = send(&app, get(&format!("/owner/drafts/{id}"))).await;
+        let code = v["draft"]["pairing"].as_str().unwrap().to_string();
+        assert_eq!(code.len(), 32);
+        let (_, _, v) = send(&app, get(&format!("/owner/drafts/{id}"))).await;
+        assert_eq!(v["draft"]["pairing"], json!(code));
+        let _ = std::fs::remove_dir_all(keys.dir.parent().unwrap());
     }
 
     #[tokio::test]
