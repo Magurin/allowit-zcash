@@ -265,6 +265,10 @@ server's share travels sealed to the host. Details: [architecture, Custody Z](do
 
 ### Testnet (run on 2026-12-20)
 
+The owner's whole path in the console also ran on the testnet: create, fund by the faucet key, the agent's paid
+report, a denied payment, pause, resume, withdraw and close, each transaction on a public explorer
+([record](docs/demo/testnet-console-2026-12-20.md)).
+
 The owner's steps (test coins, the node's sync, the run) are in [the testnet report](docs/spikes/testnet.md#what-the-owner-does).
 In short:
 
