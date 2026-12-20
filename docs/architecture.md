@@ -119,6 +119,14 @@ owner's root key; the session (a bearer token, one hour, kept in memory) opens t
 - `POST /requests/{id}/sign` and `/frost` need the same agent proof (`401 agent_proof_required`), on top of the
   signatures, which a stranger could not make anyway.
 
+The owner console (`azc console`, 127.0.0.1:8403) adds the owner's setup on top of these reads, signed with the
+owner's local key ([plan Z14](plan/Z14.md) §1 lists the shapes): `GET /owner/setup` (network, custodies on offer,
+local agent keys, the agent's setup line), `POST /owner/agents` (a local agent key), `POST /owner/wallets` (create
+and activate with the reviewed policy hash), `GET /owner/wallets/{addr}/funding` (a ZIP-321 URI and its QR matrix),
+`POST /owner/wallets/{addr}/faucet`, `GET /owner/wallets/{addr}/agent` (the agent's prompt line, the server key, the
+Custody Z share hand-over) and `GET /owner/wallets/{addr}/profile`. On the agent's side, `azc agent setup` makes the
+key and `azc agent help <wallet>` prints the server key the host reports, the wallet's state and the commands to pay.
+
 `azc` and the console check the challenge's server key against a key pinned in the local key store, never against
 the host's own `/info`: for a wallet, the server key of its stored profile; for a read across wallets (`azc held`,
 `azc wallet list`, the console), the server key of any stored profile of this owner on the host's network. Only when

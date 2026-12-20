@@ -196,6 +196,27 @@ other web pages on the same machine:
   connections to itself only, `base-uri 'none'`, `form-action 'none'`, `frame-ancestors 'none'`.
 - It passes only read endpoints of the host through (`/info`, `/health`, `/held`, `/wallets`, `/wallets/{address}`,
   `/requests/{id}`, `/requests/{id}/chain-view`).
+- Creating a wallet (`POST /owner/wallets`) signs only the policy source the owner reviewed: the page sends the
+  source's SHA-256 it showed (and checks it against the source text first), and the console refuses with
+  `policy_changed` when the host now reports another hash. The body refuses unknown fields. The agent's key is a
+  checked curve point and may not be the owner's or the server's key.
+- No answer carries a secret key or a share's content: only public keys, addresses and file paths. Key names are
+  `[a-z0-9-]{1,32}`; addresses and names cannot leave the key store's folders.
+- A destination for withdraw or close is checked against the wallet's network and custody (a unified address for
+  Custody Z only) before anything is paused or signed.
+- The faucet endpoint pays only a wallet this owner owns, from the store's faucet key (on Regtest, the local
+  faucet).
+
+### Handing the agent its key share (Custody Z)
+
+The agent makes its own key on its own machine and gives the owner the public key only. For a Custody Z wallet the
+owner's dealer split produces the agent's FROST share on the owner's machine; when the agent's key is not in the
+owner's key store, the console writes it to `<keys>/handover/<address>.share` (a new file, mode 0600 on Unix) and
+tells the owner to move it to the agent over a private channel and delete it afterwards. Until it is deleted, whoever
+copies that file and holds the agent's key can sign the agent's half (still not spend alone: the host's share is
+needed). The wallet profile the console offers for download carries the wallet's full viewing key for Custody Z: it
+shows every payment of the wallet and travels with the share, privately. Sealing the share to the agent's public
+key is future work ([plan Z14](plan/Z14.md), step Z14.5b).
 
 ### Policy sources
 

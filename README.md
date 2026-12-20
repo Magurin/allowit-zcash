@@ -57,6 +57,12 @@ held for the owner. The owner's own key can always take the funds back without t
   ([record of 2026-12-20](docs/scenarios/2026-12-20-regtest-custody-z.md)).
 - A seven-act narrated demo (`localnet/demo.ps1`) ends with "All checks passed"
   ([run of 2026-12-18](docs/demo/run-2026-12-18.md)), and an owner console in the browser (`azc console`).
+- The owner's whole path runs in the console with buttons, after the Allowit app's setup guide: choose Custody T or
+  Z and a policy, set its parameters, paste the agent's public key, review and sign, fund the wallet from a Zcash
+  wallet with a ZIP-321 payment request and its QR code (on Regtest: from the local faucet), hand the agent its
+  prompt line, then approve, watch, pause, withdraw and close. The agent makes its own key with `azc agent setup` and
+  reads its steps with `azc agent help <wallet>`. Checked in the browser on Regtest for both custodies
+  ([plan Z14](docs/plan/Z14.md)).
 
 **Main use case.** An agent buys a research report from a seller that answers HTTP 402 Payment Required. The agent
 pays from its wallet; the host checks the seller against the owner's list, the price against the caps, and the
@@ -231,6 +237,14 @@ $seller = (Invoke-RestMethod http://127.0.0.1:8402/catalog)[0].pay_to
 & $azc console --owner owner                       # the owner console on http://127.0.0.1:8403
 ```
 
+The same path with buttons: start the services, make an owner key (`& $azc keys new owner`) and open the console.
+"New wallet" walks through the setup guide; the agent side is one command on the agent's machine:
+
+```powershell
+& $azc agent setup                                 # the agent's key; prints the public key to give the owner
+& $azc agent help <wallet>                         # the server key to compare, the policy, the commands to pay
+```
+
 Custody Z by hand:
 
 ```powershell
@@ -311,14 +325,17 @@ set ([spike S2](docs/spikes/S2-custody-z.md)).
   uses a function deprecated in `frost-core` 3.0.0, and ZIP 312 is a draft. Details and status:
   [security model, W1](docs/security.md#w1-threshold-signing-the-zcash-foundations-ciphersuite-unaudited).
 - The agent and the host hold the full viewing key of a Custody Z wallet and see its whole history.
+- The console runs on the owner's machine with the owner key in a local file; a hosted console with keys in the
+  browser or a wallet is not built. For Custody Z the agent's share is handed over as a file (see
+  [security model](docs/security.md#handing-the-agent-its-key-share-custody-z)).
 - Every key is a plain hex file under `localnet/data/`. Test keys only; never use a mainnet key.
 
 ## 7. Existing work & AI assistance
 
 **Pre-event work.** Most of the project was built on 17–18 December 2026, before the event opened on 19 December;
 the event allows prior work. Done during the event (19–20 December): the switch to the Zcash Foundation's FROST
-ciphersuite, the console's on-chain privacy panel, the threat model, this README, the narrated video and the
-re-recorded scenario runs. The repository's history starts with a single import commit dated 20 December 2026
+ciphersuite, the console's on-chain privacy panel, the owner's setup path in the console (new wallet, ZIP-321
+funding QR, agent hand-over), the threat model, this README, the narrated video and the re-recorded scenario runs. The repository's history starts with a single import commit dated 20 December 2026
 (00:07, UTC+5), so it does not show the earlier steps; the plan, the spike reports and the scenario records under
 `docs/` carry the dates of the work itself.
 
@@ -335,7 +352,7 @@ the rule names of Allowit Core; no Allowit code is copied or used as a dependenc
 | `secp256k1` | CC0-1.0 |
 | `chacha20poly1305` | Apache-2.0 OR MIT |
 | `axum`, `tokio`, `blake2b_simd` | MIT |
-| `ureq`, `reqwest`, `clap`, `serde_json` | MIT OR Apache-2.0 |
+| `ureq`, `reqwest`, `clap`, `serde_json`, `qrcode` | MIT OR Apache-2.0 |
 
 The full list is in `Cargo.lock`. The node is the `zfnd/zebra:8.0.1` Docker image (Zebra, MIT OR Apache-2.0),
 pulled at run time, not linked. The console fonts (Manrope, IBM Plex Mono, Instrument Serif) are under OFL 1.1. The
