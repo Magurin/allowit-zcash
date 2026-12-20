@@ -13,7 +13,8 @@ without faults also ran on the public testnet ([record](docs/scenarios/2026-12-2
 | Category | Payments, Finance & Commerce |
 | Network | Zcash Regtest (Zebra 8.0.1) for the full suites; the public testnet for scenarios 1–6 and 9 on Custody T ([run of 2026-12-20](docs/scenarios/2026-12-20-testnet.md)) |
 | Licence | Apache-2.0 (fonts in `crates/cli/console/fonts/`: SIL OFL 1.1) |
-| Demo video | [docs/demo/video/allowit-zcash-owner-flow.mp4](docs/demo/video/allowit-zcash-owner-flow.mp4) · [TODO: Telegram video post link] |
+| Demo video | [Console on the public testnet, 2:18](https://magurin.github.io/allowit-zcash/demo.html) · [earlier Regtest walk-through](docs/demo/video/allowit-zcash-owner-flow.mp4) |
+| Landing | [magurin.github.io/allowit-zcash](https://magurin.github.io/allowit-zcash/): a static landing page and the demo video only. **The Allowit server is not deployed**; the console runs locally against a Zcash node (see [Installation & running](#4-installation--running) below) |
 | Security model | [docs/security.md](docs/security.md) |
 
 Contents: [Project & team](#1-project--team) · [Problem & solution](#2-problem--solution) ·
