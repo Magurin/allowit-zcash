@@ -37,6 +37,7 @@ use frost_core::keys::KeyPackage;
 use serde_json::{Map, Value, json};
 
 pub mod console;
+pub mod zip321;
 
 /// Where the local keys and wallet profiles live.
 #[derive(Clone)]
@@ -119,7 +120,7 @@ impl Keystore {
             .collect()
     }
 
-    fn profile_path(&self, address: &str) -> PathBuf {
+    pub fn profile_path(&self, address: &str) -> PathBuf {
         self.dir.join("wallets").join(format!("{address}.json"))
     }
 
@@ -541,6 +542,33 @@ pub fn create_wallet(
     index: u32,
 ) -> Result<(WalletProfile, Value)> {
     let terms = HostTerms::read(host, policy_id, sets)?;
+    create_wallet_on(host, keys, owner, agent, &terms, index)
+}
+
+/// [`create_wallet`] with the whole parameter object instead of `--set` overrides on the
+/// policy's example parameters (the owner console's form). Addresses are written in canonical
+/// form ([`normalize_destinations`]). Refused with [`PolicyChanged`] when the host's source of the
+/// policy no longer has the hash the owner reviewed.
+pub fn create_wallet_with_params(
+    host: &HostClient,
+    keys: &Keystore,
+    owner: &KeyPair,
+    agent: PubKey,
+    chosen: ChosenPolicy,
+    index: u32,
+) -> Result<(WalletProfile, Value)> {
+    let terms = HostTerms::read_with(host, chosen)?;
+    create_wallet_on(host, keys, owner, agent, &terms, index)
+}
+
+fn create_wallet_on(
+    host: &HostClient,
+    keys: &Keystore,
+    owner: &KeyPair,
+    agent: PubKey,
+    terms: &HostTerms,
+    index: u32,
+) -> Result<(WalletProfile, Value)> {
     let (profile, _) = WalletProfile::for_owner(terms.net, owner, agent, terms.server, index)?;
     let approval = terms.first_approval(&profile.address, owner)?;
     keys.save_profile(&profile)?;
@@ -555,6 +583,36 @@ pub fn create_wallet(
     Ok((profile, v))
 }
 
+/// The policy the owner chose for a new wallet in the console: its id, the SHA-256 of the source
+/// the owner reviewed and the whole parameter object.
+#[derive(Clone, Debug)]
+pub struct ChosenPolicy {
+    pub id: String,
+    pub source_hash: String,
+    pub params: Map<String, Value>,
+}
+
+/// The host's source of a policy changed between the owner's review and the signature: nothing
+/// is signed.
+#[derive(Debug)]
+pub struct PolicyChanged {
+    pub policy_id: String,
+    pub reviewed: String,
+    pub current: String,
+}
+
+impl std::fmt::Display for PolicyChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the host's source of policy {} has SHA-256 {} now, not the {} you reviewed; review it again",
+            self.policy_id, self.current, self.reviewed
+        )
+    }
+}
+
+impl std::error::Error for PolicyChanged {}
+
 /// What a new wallet's first approval takes from the host: the network, the server key and the
 /// policy with its example parameters, overridden by the owner's `--set`s.
 struct HostTerms {
@@ -568,6 +626,32 @@ struct HostTerms {
 
 impl HostTerms {
     fn read(host: &HostClient, policy_id: &str, sets: &[String]) -> Result<Self> {
+        let mut terms = Self::read_base(host, policy_id)?;
+        apply_sets(&mut terms.params, sets)?;
+        Ok(terms)
+    }
+
+    /// The terms with the owner's whole parameter object in place of the example parameters,
+    /// only while the host's source of the policy has the hash the owner reviewed.
+    fn read_with(host: &HostClient, chosen: ChosenPolicy) -> Result<Self> {
+        let mut terms = Self::read_base(host, &chosen.id)?;
+        if !terms
+            .source_hash
+            .eq_ignore_ascii_case(chosen.source_hash.trim())
+        {
+            return Err(PolicyChanged {
+                policy_id: chosen.id,
+                reviewed: chosen.source_hash,
+                current: terms.source_hash,
+            }
+            .into());
+        }
+        terms.params = chosen.params;
+        normalize_destinations(&mut terms.params);
+        Ok(terms)
+    }
+
+    fn read_base(host: &HostClient, policy_id: &str) -> Result<Self> {
         let info = host.info()?;
         let net = host.network()?;
         let server = PubKey::from_hex(info["server_key"].as_str().context("no server key")?)?;
@@ -575,11 +659,10 @@ impl HostTerms {
             .as_array()
             .and_then(|l| l.iter().find(|p| p["id"] == policy_id))
             .ok_or_else(|| anyhow!("the host has no policy {policy_id}"))?;
-        let mut params = policy["example_params"]
+        let params = policy["example_params"]
             .as_object()
             .cloned()
             .unwrap_or_default();
-        apply_sets(&mut params, sets)?;
         Ok(Self {
             net,
             server,
@@ -625,6 +708,23 @@ pub enum AgentShareTo {
     File(PathBuf),
 }
 
+/// Creates `path`, which must not exist, readable and writable by its owner only where the
+/// operating system allows it (mode 0600 on Unix; on Windows the directory's inherited ACL), and
+/// writes `bytes`: the same permissions as the shares of the key store.
+fn write_private_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut f = options.open(path)?;
+    f.write_all(bytes)?;
+    f.sync_all()
+}
+
 /// Creates a Custody Z wallet for `agent` under `policy_id` and registers it with the owner's
 /// approval. The owner derives the wallet's whole Orchard key from the root key, deals the
 /// FROST 2-of-2 split, hands the agent its share (`share_to`), seals the server's share to the
@@ -645,6 +745,38 @@ pub fn create_z_wallet(
     share_to: &AgentShareTo,
 ) -> Result<(ZProfile, Value, PathBuf)> {
     let terms = HostTerms::read(host, policy_id, sets)?;
+    create_z_wallet_on(host, keys, chain, owner, agent, &terms, index, share_to)
+}
+
+/// [`create_z_wallet`] with the whole parameter object instead of `--set` overrides on the
+/// policy's example parameters (the owner console's form), refused with [`PolicyChanged`] as
+/// [`create_wallet_with_params`] is.
+#[allow(clippy::too_many_arguments)]
+pub fn create_z_wallet_with_params(
+    host: &HostClient,
+    keys: &Keystore,
+    chain: &dyn Chain,
+    owner: &KeyPair,
+    agent: PubKey,
+    chosen: ChosenPolicy,
+    index: u32,
+    share_to: &AgentShareTo,
+) -> Result<(ZProfile, Value, PathBuf)> {
+    let terms = HostTerms::read_with(host, chosen)?;
+    create_z_wallet_on(host, keys, chain, owner, agent, &terms, index, share_to)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn create_z_wallet_on(
+    host: &HostClient,
+    keys: &Keystore,
+    chain: &dyn Chain,
+    owner: &KeyPair,
+    agent: PubKey,
+    terms: &HostTerms,
+    index: u32,
+    share_to: &AgentShareTo,
+) -> Result<(ZProfile, Value, PathBuf)> {
     // On the testnet Orchard is exit-only: say so before anything else.
     profile::network_type(terms.net)?;
     if !terms.custodies.iter().any(|c| c == "z") {
@@ -663,13 +795,8 @@ pub fn create_z_wallet(
     let share_path = match share_to {
         AgentShareTo::Keystore => keys.save_share(&profile.address, &split.agent)?,
         AgentShareTo::File(path) => {
-            use std::io::Write;
-            let mut f = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(path)
+            write_private_new(path, key_package_to_hex(&split.agent)?.as_bytes())
                 .with_context(|| format!("{} (a new file)", path.display()))?;
-            f.write_all(key_package_to_hex(&split.agent)?.as_bytes())?;
             path.clone()
         }
     };
@@ -729,6 +856,32 @@ pub fn check_new_z_wallet(
         bail!("the key store already holds the profile of {address}; pick another --index");
     }
     Ok(())
+}
+
+/// The address of the owner's wallet at `index` for `agent` and `server`, derived without
+/// creating anything: a P2SH address (Custody T) or an Orchard-only unified address (Custody Z,
+/// the address of [`ZProfile::for_owner`], which does not depend on the split or the birthday).
+pub fn wallet_address(
+    net: &Network,
+    owner: &KeyPair,
+    agent: PubKey,
+    server: PubKey,
+    index: u32,
+    custody: Custody,
+) -> Result<String> {
+    match custody {
+        Custody::T => Ok(WalletProfile::for_owner(net, owner, agent, server, index)?
+            .0
+            .address),
+        Custody::Z => {
+            profile::network_type(net)?;
+            let key = allowit_zcash_shielded::keys::OwnerKey::derive(
+                owner, net.id, &agent, &server, index,
+            );
+            let view = allowit_zcash_shielded::keys::WalletView::new(key.fvk().clone());
+            Ok(profile::encode_orchard_ua(net, &view.address())?)
+        }
+    }
 }
 
 /// The agent takes its share of a Custody Z wallet into its key store, with the wallet's profile
@@ -1827,6 +1980,44 @@ mod tests {
         assert!(agent_store.save_share(&z.address, &other.agent).is_err());
         assert_eq!(agent_store.share(&z.address).unwrap(), split.agent);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_handover_share_is_a_new_private_file() {
+        let dir = std::env::temp_dir().join(format!("azc-handover-{}", new_request_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("w.share");
+        write_private_new(&path, b"one").unwrap();
+        let e = write_private_new(&path, b"two").unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&path).unwrap(), b"one");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_wallet_address_is_derived_as_the_profile_derives_it() {
+        let net = &network::REGTEST;
+        let owner = KeyPair::generate();
+        let (agent, server) = (KeyPair::generate().public(), KeyPair::generate().public());
+        for index in [0, 3] {
+            let (t, _) = WalletProfile::for_owner(net, &owner, agent, server, index).unwrap();
+            assert_eq!(
+                wallet_address(net, &owner, agent, server, index, Custody::T).unwrap(),
+                t.address
+            );
+            let (z, _, _) = ZProfile::for_owner(net, &owner, agent, server, index, 7).unwrap();
+            assert_eq!(
+                wallet_address(net, &owner, agent, server, index, Custody::Z).unwrap(),
+                z.address
+            );
+        }
+        assert!(wallet_address(&network::TESTNET, &owner, agent, server, 0, Custody::Z).is_err());
     }
 
     #[test]

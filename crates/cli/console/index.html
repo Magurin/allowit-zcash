@@ -165,6 +165,7 @@
   .btn-danger:not(:disabled):hover { background-image: none; background-color: var(--wash); border-color: var(--red-text); }
   .btn-danger.btn-primary { background-color: #ba2d22; border-color: #ba2d22; color: #fafaf7; }
   .btn-danger.btn-primary:not(:disabled):hover { background-color: #ba2d22; opacity: 0.88; }
+  a.btn { text-decoration: none; }
   .btn-sm { min-height: 32px; padding: 0 12px; font-size: 14px; }
   .btn-row { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; }
   .link-btn { background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; text-underline-offset: 0.16em; font: inherit; }
@@ -352,6 +353,145 @@
 
   .wallet-none { padding: 22px 24px; max-width: 680px; }
   .wallet-none p { color: var(--muted); font-size: 14px; margin-top: 8px; }
+  .wallet-none .btn-row { margin-top: 16px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+  .field-error { font-size: 13px; color: var(--red-text); display: flex; align-items: flex-start; gap: 6px; overflow-wrap: anywhere; }
+  .field-error svg { flex: none; margin-top: 2px; }
+  .field-error:empty { display: none; }
+
+  /* Sidebar: the start of the owner's path. */
+  .nav-new { width: 100%; justify-content: flex-start; margin: 0 0 10px; }
+  .nav-new[aria-current='page'] { background-image: none; background-color: var(--wash-2); }
+  .nav-empty { padding: 0 10px; }
+
+  /* Setup guide (app: src/guide/setup-guide.css): one vertical rail; done steps fill with ink, the current one rings red. */
+  .setup-guide { margin: 0 0 24px; padding: 16px 18px; border: 1px solid var(--rule); border-radius: var(--radius); }
+  .setup-guide-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+  .setup-guide-head .section-title { margin: 0; }
+  .setup-guide ol { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+  .setup-guide li { position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 12px; padding-bottom: 10px; color: var(--muted); font-size: 13px; }
+  .setup-guide li:last-child { padding-bottom: 0; }
+  .setup-guide li:not(:last-child)::before { content: ''; position: absolute; left: 11px; top: 26px; bottom: 2px; width: 2px; border-radius: 2px; background: var(--rule); }
+  .setup-guide li[data-state='done']:not(:last-child)::before { background: var(--ink); }
+  .setup-node { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; border: 1.5px solid var(--rule); font-family: var(--mono); font-size: 11px; }
+  .setup-guide li[data-state='done'] .setup-node { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
+  .setup-guide li[data-state='current'] .setup-node { border-color: var(--trace); color: var(--red-text); font-weight: 600; box-shadow: 0 0 0 4px color-mix(in srgb, var(--trace) 12%, transparent); }
+  .setup-step { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; padding-top: 3px; }
+  .setup-step-title { font-weight: 500; color: var(--ink); }
+  .setup-guide li[data-state='todo'] .setup-step-title { color: var(--muted); }
+  .setup-guide li[data-state='current'] .setup-step-title { font-weight: 600; }
+  .setup-step-text { min-width: 0; overflow-wrap: anywhere; }
+  .setup-guide li[data-state='current'] .setup-step { display: grid; gap: 4px; padding-bottom: 6px; }
+  .setup-guide li[data-state='current'] .setup-step-text { color: var(--ink); max-width: 65ch; }
+  .setup-step-action { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+  @media (forced-colors: active) { .setup-guide li[data-state='current'] .setup-node { border-color: Highlight; } }
+  @media (max-width: 540px) { .setup-guide { padding: 14px; } .setup-step { display: grid; gap: 2px; } .setup-step-action .btn { width: 100%; justify-content: center; } }
+
+  /* The new-wallet view takes the composer's column, as the app's New policy page does. */
+  .main.mode-new > #guide, #nv { width: min(100%, 880px); margin-inline: auto; }
+  #nv > .section { margin-top: 16px; padding: 18px 22px 22px; }
+  #nv .lead { margin-top: 6px; max-width: 70ch; }
+
+  /* Radio cards (app: @allowit/ui styles/wallet-kind.css), for the wallet kind and for the policy. */
+  .wallet-kinds { display: grid; gap: 8px; border: 0; padding: 0; margin: 16px 0 0; min-width: 0; }
+  .wallet-kinds > legend { font-weight: 500; font-size: 14px; padding: 0; margin-bottom: 8px; }
+  .wallet-kinds.two { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+  .wallet-kind { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--radius); }
+  .wallet-kind:has(input:checked) { border-color: var(--ink); background: var(--wash); }
+  .wallet-kind:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .wallet-kind input { width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--ink); }
+  .wallet-kind input:focus-visible { outline: none; }
+  .wallet-kind-body, .wallet-kind-about { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .wallet-kind-body label { font-weight: 600; font-size: 14px; cursor: pointer; }
+  .wallet-kind-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .wallet-kind-title svg { color: var(--muted); }
+  .wallet-kind-terms { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 4px 0 0; font-size: 13px; }
+  .wallet-kind-terms dt { color: var(--muted); }
+  .wallet-kind-terms dd { margin: 0; }
+  .wallet-kind[data-available='false'] { background: var(--wash); }
+  .wallet-kind[data-available='false'] label, .wallet-kind[data-available='false'] .field-hint, .wallet-kind[data-available='false'] .wallet-kind-terms { color: var(--muted); }
+  .wallet-kind[data-available='false'] :is(label, input) { cursor: not-allowed; }
+  .wallet-kind-unavailable { font-size: 13px; color: var(--red-text); }
+  .wallet-kind .field-hint .mono { font-size: 12px; }
+  @media (max-width: 480px) { .wallet-kind-terms { grid-template-columns: minmax(0, 1fr); } }
+  .field select { min-height: var(--control); padding: 8px 36px 8px 14px; border: 1px solid var(--rule-strong); border-radius: 999px; width: 100%; background-color: var(--g-field); color: var(--ink);
+    box-shadow: inset 0 1px 0 var(--g-hi), var(--g-well-shadow); }
+  .field input[readonly], .field textarea[readonly] { background-color: var(--g-well); }
+  .field input:disabled { opacity: 0.6; }
+  .copy-line { display: flex; gap: 8px; align-items: center; min-width: 0; }
+  .copy-line > input { flex: 1 1 auto; min-width: 0; }
+  .copy-line > .btn { flex: none; }
+  .or-line { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; margin: 18px 0 10px; }
+  .or-line::before, .or-line::after { content: ''; flex: 1; border-top: 1px solid var(--rule); }
+  .native-setup-blockers { margin: 18px 0 0; font-size: 14px; }
+  .native-setup-blockers p { margin: 0 0 6px; font-weight: 500; }
+  .native-setup-blockers ul { margin: 0; padding-left: 18px; list-style: disc; display: grid; gap: 4px; }
+  .native-setup-blockers li::marker { color: var(--muted); }
+  .create-row { margin-top: 18px; }
+
+  /* Review and sign (app: .request-review and the spending setup rail). */
+  dialog.request-review { width: min(680px, calc(100% - 32px)); }
+  .request-review-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+  .request-review-head h2 { font-size: 18px; font-weight: 600; line-height: 1.3; }
+  .request-review .stack > * + * { margin-top: 14px; }
+  .native-setup-intro { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+  .native-network { white-space: nowrap; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+  .native-setup-steps { display: flex; gap: 10px; padding: 0 0 18px; margin: 0 0 20px; list-style: none; border-bottom: 1px solid var(--rule); font-size: 13px; color: var(--muted); }
+  .native-setup-steps li { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .native-setup-steps li:not(:last-child) { flex: 1 1 0; }
+  .native-setup-steps li:not(:last-child)::after { content: ''; flex: 1 1 16px; min-width: 16px; height: 2px; border-radius: 2px; background: linear-gradient(var(--ink), var(--ink)) left / 0% 100% no-repeat, var(--rule); }
+  .native-setup-steps li[data-state='done']::after { background-size: 100% 100%; }
+  .native-setup-steps li[data-state='current']::after { background-image: linear-gradient(90deg, var(--trace), color-mix(in srgb, var(--trace) 0%, transparent)); background-size: 45% 100%; }
+  .native-setup-steps span { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; border-radius: 50%; border: 1.5px solid var(--rule); font-family: var(--mono); font-size: 11px; }
+  .native-setup-steps b { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .native-setup-steps li[data-state='done'], .native-setup-steps li[data-state='current'] { color: var(--ink); }
+  .native-setup-steps li[data-state='done'] span { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
+  .native-setup-steps li[data-state='current'] b { font-weight: 600; }
+  .native-setup-steps li[data-state='current'] span { border-color: var(--trace); color: var(--red-text); font-weight: 600; box-shadow: 0 0 0 4px color-mix(in srgb, var(--trace) 12%, transparent); }
+  @media (prefers-reduced-motion: no-preference) {
+    .native-setup-steps li[data-state='current'] span::after { content: ''; position: absolute; inset: -1.5px; border-radius: 50%; border: 1.5px solid var(--trace); animation: native-step-pulse 2.4s ease-out infinite; }
+  }
+  @keyframes native-step-pulse { from { opacity: .55; transform: scale(1); } 70%, to { opacity: 0; transform: scale(1.75); } }
+  .review-facts { grid-template-columns: minmax(96px, max-content) minmax(0, 1fr); column-gap: 0; }
+  .review-facts dd { font-size: 13px; }
+  .review-sub { font-size: 14px; font-weight: 600; margin: 18px 0 6px; }
+  .review-params dt { font-size: 13px; }
+  .review-params dd { font-size: 13px; }
+  .review-params .note { display: block; font-family: var(--sans); font-size: 12px; }
+  .request-review .dlg-sign { margin: 18px 0 14px; }
+  .request-review .code { margin-top: 10px; }
+  .request-review .well { max-height: 320px; }
+  @media (max-width: 540px) {
+    .native-setup-intro { flex-direction: column; gap: 5px; }
+    .native-setup-steps li { flex-direction: column; align-items: flex-start; gap: 8px; position: relative; }
+    .native-setup-steps li:not(:last-child)::after { position: absolute; top: 11px; left: 34px; right: 0; }
+    .native-setup-steps b { white-space: normal; font-size: 12px; line-height: 1.3; }
+  }
+
+  /* Funding: the payment request as address, ZIP-321 URI and QR. The code is always dark on white, in both themes. */
+  .funding-grid { display: grid; grid-template-columns: 204px minmax(0, 1fr); gap: 18px 24px; align-items: start; margin-top: 14px; }
+  .qr { width: 204px; height: 204px; padding: 0; border: 1px solid var(--g-line-strong); border-radius: var(--radius); background: #ffffff; overflow: hidden; display: grid; place-items: center; }
+  .qr svg { width: 100%; height: 100%; }
+  .qr .qr-wait { color: #64645f; font-size: 12px; text-align: center; padding: 12px; }
+  .funding-fields { display: grid; gap: 14px; min-width: 0; }
+  .funding-fields .field-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .deposit { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 8px 14px; border: 1px solid var(--rule); border-radius: var(--radius); background: var(--wash); font-size: 14px; }
+  .deposit .dot { flex: none; background: transparent; border: 1.5px solid var(--muted); width: 8px; height: 8px; }
+  .deposit[data-state='received'] .dot { background: var(--ready-status); border-color: var(--ready-status); }
+  .deposit[data-state='received'] b { color: var(--ready-status); font-weight: 600; }
+  .deposit b { font-weight: 500; }
+  .funding-faucet { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--rule); }
+  .funding-faucet .btn-row { margin-top: 10px; }
+  @media (max-width: 720px) { .funding-grid { grid-template-columns: minmax(0, 1fr); } .qr { justify-self: start; } }
+
+  /* Agent access. A share to hand over is a red-tinted note (app: .native-pending, tone expired). */
+  .agent-prompt textarea { min-height: 64px; }
+  .share-note { display: grid; gap: 8px; margin-top: 16px; padding: 14px 16px; border: 1px solid color-mix(in srgb, var(--red-text) 32%, transparent); border-radius: 14px;
+    background: color-mix(in srgb, var(--red-text) 6%, transparent); font-size: 14px; }
+  .share-note-head { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+  .share-note-head svg { color: var(--red-text); }
+  .share-note p { margin: 0; overflow-wrap: anywhere; }
+  .share-note .mono { font-size: 13px; }
 
   @media (max-width: 900px) {
     .workspace { grid-template-columns: 1fr; }
@@ -361,7 +501,7 @@
     .nav-foot { display: none; }
     .top-fact, .top-status { display: none; }
   }
-  @media (max-width: 640px) { .param-grid, .field-row { grid-template-columns: 1fr; } .receipt-facts.pairs { grid-template-columns: minmax(64px, auto) minmax(0, 1fr); } .receipt-facts.pairs .wide { grid-column: 2; } }
+  @media (max-width: 640px) { .param-grid, .field-row, .funding-fields .field-row { grid-template-columns: 1fr; } .receipt-facts.pairs { grid-template-columns: minmax(64px, auto) minmax(0, 1fr); } .receipt-facts.pairs .wide { grid-column: 2; } }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
@@ -391,6 +531,7 @@
 <div class="workspace">
   <nav class="policy-nav" aria-label="Your wallets">
     <div class="policy-nav-heading"><span>Wallets</span><span class="count" id="w-count"></span></div>
+    <button type="button" class="btn btn-sm nav-new" id="b-new"><span id="i-new"></span>New wallet</button>
     <ul id="wallets"></ul>
     <div class="nav-foot">
       Owner key <span id="h-owner" class="mono" title="">…</span><br>
@@ -404,7 +545,77 @@
       <div id="msg" class="banner" role="status"><span id="msg-icon"></span><div class="banner-text" id="msg-text"></div><div class="banner-actions"><button type="button" class="btn btn-sm" id="msg-close">Dismiss</button></div></div>
     </div>
 
-    <div id="nowallet"><div class="panel wallet-none"><h1 class="section-title" style="margin:0">Choose a wallet</h1><p>Your wallets are on the left. Each one shows its balance, its limits, the questions that wait for you and every request of its agent.</p></div></div>
+    <section id="guide" class="setup-guide" aria-labelledby="guide-title" hidden></section>
+
+    <div id="nowallet"><div class="panel wallet-none">
+      <h1 class="section-title" style="margin:0" id="nw-none-title">Choose a wallet</h1>
+      <p id="nw-none-text">Your wallets are on the left. Each one shows its balance, its limits, the questions that wait for you and every request of its agent.</p>
+      <div class="btn-row"><button type="button" class="btn" id="b-new-2">New wallet</button></div>
+    </div></div>
+
+    <article id="nv" hidden aria-labelledby="nv-title">
+      <h1 class="title" id="nv-title">New wallet</h1>
+      <p class="small muted lead" id="nv-lead">An agent wallet on Zcash: the agent pays within a policy of this host, and the host co-signs only what the policy allows.</p>
+
+      <section class="section panel" id="n-kind" aria-labelledby="t-n-kind">
+        <h2 class="section-title" id="t-n-kind">Wallet</h2>
+        <p class="small muted">Choose how the wallet holds its funds. A kind that this host or network cannot serve is marked with the reason.</p>
+        <fieldset class="wallet-kinds two" id="n-kinds"><legend>Wallet kind</legend><div id="n-kinds-list" style="display:contents"></div></fieldset>
+      </section>
+
+      <section class="section panel" id="n-policy" aria-labelledby="t-n-policy">
+        <h2 class="section-title" id="t-n-policy">Policy</h2>
+        <p class="small muted">Choose one of the host's pinned policies and set its values. The host runs only the source whose SHA-256 you sign.</p>
+        <fieldset class="wallet-kinds" id="n-policies"><legend>Policy</legend><div id="n-policies-list" style="display:contents"></div></fieldset>
+        <div id="n-policy-body" hidden>
+          <details id="n-src" class="code">
+            <summary>Policy code — complete source</summary>
+            <p class="hint">SHA-256 <span class="mono" id="n-src-hash"></span>. The host runs only the source with this hash; this is that text.</p>
+            <pre id="n-src-text" class="well"></pre>
+          </details>
+          <h3 class="sub-title">Parameters</h3>
+          <p class="small muted">The policy's example values, ready to edit. Amounts are in zatoshi (1 ZEC = 100,000,000); scores are in basis points (10,000 = 100%).</p>
+          <div id="n-form" class="param-grid"></div>
+        </div>
+      </section>
+
+      <section class="section panel" id="n-agent" aria-labelledby="t-n-agent">
+        <h2 class="section-title" id="t-n-agent">Agent key and funding</h2>
+        <p class="small muted">The agent makes its own key on its own machine. You give it one line, and it tells you its public key.</p>
+        <div class="field" style="margin-top:14px">
+          <label for="n-setup-line">Agent setup line</label>
+          <div class="copy-line"><input type="text" id="n-setup-line" class="mono" readonly aria-describedby="n-setup-hint"><button type="button" class="btn" id="n-copy-setup">Copy agent setup line</button></div>
+          <div class="field-hint" id="n-setup-hint">Your agent runs the command on its machine. The CLI makes the agent's key there and prints its public key; the private key stays there.</div>
+          <div class="field-hint" id="n-setup-remote" hidden></div>
+        </div>
+        <div class="field" style="margin-top:16px">
+          <label for="n-agent-key">Agent public key</label>
+          <input type="text" id="n-agent-key" class="mono" autocomplete="off" spellcheck="false" placeholder="02… or 03…, 66 hex characters" aria-describedby="n-agent-hint n-agent-using">
+          <div class="field-hint" id="n-agent-hint">Paste the public key your agent printed. A pasted key replaces a key chosen on this machine.</div>
+          <div class="field-hint" id="n-agent-using" role="status"></div>
+        </div>
+        <div class="or-line" aria-hidden="true">or use a key on this machine</div>
+        <div class="field">
+          <label for="n-agent-local">Key on this machine</label>
+          <div class="copy-line"><select id="n-agent-local" aria-describedby="n-local-hint"></select><button type="button" class="btn" id="n-new-key">New local key</button></div>
+          <div class="field-hint" id="n-local-hint">The short path for a demo: a key in this console's key store, for an agent that runs on this machine.</div>
+          <p class="field-error" id="n-local-msg" role="alert"></p>
+        </div>
+        <hr class="divider">
+        <div class="field" style="margin-top:18px;max-width:320px">
+          <label for="n-amount">Funding amount (ZEC)</label>
+          <input type="text" id="n-amount" class="mono" inputmode="decimal" autocomplete="off" value="0.05" aria-describedby="n-amount-hint">
+        </div>
+        <div class="field-hint" id="n-amount-hint" style="margin-top:6px">Nothing moves now. After the wallet is created, Funding shows a payment request of this amount with its QR code.</div>
+      </section>
+
+      <section class="section panel" id="n-sign" aria-labelledby="t-n-sign">
+        <h2 class="section-title" id="t-n-sign">Review and sign</h2>
+        <p class="small muted">The console signs the wallet's first version with the owner key on this machine. Funding follows as a deposit.</p>
+        <div id="n-blockers" class="native-setup-blockers" aria-live="polite"></div>
+        <div class="btn-row create-row"><button type="button" class="btn btn-primary" id="n-review">Review and sign</button></div>
+      </section>
+    </article>
 
     <article id="wv" class="policy" hidden>
       <div class="policy-title-row"><h1 class="title" id="w-title"></h1></div>
@@ -426,6 +637,54 @@
               <p class="hint">The host runs only the source whose SHA-256 you approved. This is the text with that hash.</p>
               <pre id="w-src-text" class="well"></pre>
             </details>
+          </section>
+
+          <section class="section panel" id="s-funding" aria-labelledby="t-funding">
+            <h2 class="section-title" id="t-funding">Funding</h2>
+            <p class="small" id="f-lead">Send ZEC to this wallet from your own Zcash wallet: scan the code or copy the payment request. The page sees the deposit by itself.</p>
+            <div class="funding-grid">
+              <div class="qr" id="f-qr" role="img" aria-label="QR code of the payment request"><span class="qr-wait">Preparing the payment request…</span></div>
+              <div class="funding-fields">
+                <div class="field">
+                  <label for="f-address">Address</label>
+                  <div class="copy-line"><input type="text" id="f-address" class="mono" readonly><button type="button" class="btn" id="f-copy-address">Copy</button></div>
+                </div>
+                <div class="field-row">
+                  <div class="field"><label for="f-amount">Amount (ZEC)</label><input type="text" id="f-amount" class="mono" inputmode="decimal" autocomplete="off" placeholder="any amount"></div>
+                  <div class="field"><span class="field-hint" style="padding-top:28px" id="f-amount-hint">Optional. It goes into the payment request and the code.</span></div>
+                </div>
+                <div class="field">
+                  <label for="f-uri">Payment request (ZIP-321)</label>
+                  <div class="copy-line"><input type="text" id="f-uri" class="mono" readonly><button type="button" class="btn" id="f-copy-uri">Copy</button></div>
+                </div>
+                <div class="deposit" id="f-deposit" data-state="waiting" role="status"><span class="dot"></span><span id="f-deposit-text">Waiting for the deposit…</span></div>
+                <p class="field-error" id="f-err"></p>
+              </div>
+            </div>
+            <div class="funding-faucet" id="f-faucet" hidden>
+              <p class="small muted" id="f-note"></p>
+              <div class="btn-row"><button type="button" class="btn" id="f-faucet-btn"><span id="f-faucet-label">Pay from the local faucet</span></button></div>
+              <p class="inline-msg" id="f-faucet-msg" style="margin-top:10px"></p>
+            </div>
+          </section>
+
+          <section class="section panel" id="s-agent" aria-labelledby="t-agent">
+            <h2 class="section-title" id="t-agent">Agent access</h2>
+            <div class="field agent-prompt">
+              <label for="a-prompt">Agent prompt</label>
+              <textarea id="a-prompt" class="mono" rows="2" readonly spellcheck="false"></textarea>
+            </div>
+            <p class="small" style="margin-top:8px">Give this line to your agent. The command prints the agent's steps for this wallet. Each request is authorized by the agent's key; there is no token to hand over.</p>
+            <p class="small muted" id="a-remote" style="margin-top:6px" hidden></p>
+            <div class="btn-row" style="margin-top:14px">
+              <button type="button" class="btn" id="a-copy">Copy prompt</button>
+              <a class="btn" id="a-profile" href="#" download>Download wallet profile</a>
+            </div>
+            <p class="small" id="a-profile-note" style="margin-top:8px" hidden>This profile contains the wallet's viewing key: it shows every payment of the wallet. It travels to the agent with the share, over a private channel.</p>
+            <dl class="facts" id="a-facts" style="margin-top:16px"></dl>
+            <p class="small" style="margin-top:6px">Your agent prints this key before it trusts the server. If the two differ, stop.</p>
+            <div class="share-note" id="a-share" role="note" hidden></div>
+            <p class="field-error" id="a-err" style="margin-top:10px"></p>
           </section>
 
           <section class="section panel" id="s-params" aria-labelledby="t-params">
@@ -494,6 +753,20 @@
   </div>
 </dialog>
 
+<dialog id="review" class="request-review" aria-labelledby="rv-title">
+  <div class="request-review-head"><h2 id="rv-title">Review and sign</h2><button type="button" class="btn btn-sm" id="rv-close">Close</button></div>
+  <div class="stack">
+    <div id="rv-body"></div>
+    <div class="dlg-sign" id="rv-sign"></div>
+    <p class="field-error" id="rv-err" role="alert"></p>
+    <p class="small" id="rv-status" role="status"></p>
+    <div class="btn-row">
+      <button type="button" id="rv-cancel" class="btn">Cancel</button>
+      <button type="button" id="rv-ok" class="btn btn-primary">Sign and create</button>
+    </div>
+  </div>
+</dialog>
+
 <script>
 "use strict";
 // Every string from the host, the agent or a seller is put into the page as text (textContent or
@@ -539,6 +812,11 @@ const ICONS = {
   light: [["circle", { cx: 12, cy: 12, r: 4 }], ["path", { d: "M12 2v2" }], ["path", { d: "M12 20v2" }], ["path", { d: "m4.93 4.93 1.41 1.41" }], ["path", { d: "m17.66 17.66 1.41 1.41" }],
     ["path", { d: "M2 12h2" }], ["path", { d: "M20 12h2" }], ["path", { d: "m6.34 17.66-1.41 1.41" }], ["path", { d: "m19.07 4.93-1.41 1.41" }]],
   dark: [["path", { d: "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" }]],
+  plus: [["path", { d: "M5 12h14" }], ["path", { d: "M12 5v14" }]],
+  check: [["path", { d: "M20 6 9 17l-5-5" }]],
+  copy: [["rect", { width: 14, height: 14, x: 8, y: 8, rx: 2, ry: 2 }], ["path", { d: "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" }]],
+  download: [["path", { d: "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" }], ["path", { d: "m7 10 5 5 5-5" }], ["path", { d: "M12 15V3" }]],
+  droplet: [["path", { d: "M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z" }]],
 };
 function icon(name, size = 14) {
   const NS = "http://www.w3.org/2000/svg";
@@ -578,12 +856,22 @@ function errorText(j, r) {
   if (j && (j.error || j.message)) return (j.error ? j.error + ": " : "") + (j.message || "");
   return "HTTP " + r.status;
 }
-async function apiGet(path) {
-  const r = await fetch("/api" + path, { cache: "no-store" });
+// A refusal keeps its code and message apart as well, so a dialog can show both.
+function refusal(j, r) {
+  const e = new Error(errorText(j, r));
+  e.code = (j && j.error) || "http_" + r.status;
+  e.detail = (j && j.message) || "";
+  e.status = r.status;
+  return e;
+}
+async function getJson(url) {
+  const r = await fetch(url, { cache: "no-store" });
   const j = await r.json().catch(() => null);
-  if (!r.ok) throw new Error(errorText(j, r));
+  if (!r.ok) throw refusal(j, r);
   return j;
 }
+const apiGet = (path) => getJson("/api" + path);
+const ownerGet = (path) => getJson(path);
 async function ownerPost(path, body) {
   const r = await fetch(path, {
     method: "POST",
@@ -592,8 +880,25 @@ async function ownerPost(path, body) {
     cache: "no-store",
   });
   const j = await r.json().catch(() => null);
-  if (!r.ok) throw new Error(errorText(j, r));
+  if (!r.ok) throw refusal(j, r);
   return j;
+}
+
+// Copies a text. Where the browser refuses the clipboard, the text is selected in its field for the owner to copy.
+async function copyText(text, field, button) {
+  if (button && !button.dataset.label) button.dataset.label = button.textContent;
+  try {
+    if (!navigator.clipboard || !window.isSecureContext) throw new Error("no clipboard");
+    await navigator.clipboard.writeText(text);
+    if (button) {
+      button.textContent = "Copied";
+      clearTimeout(button._copied);
+      button._copied = setTimeout(() => { button.textContent = button.dataset.label; }, 1600);
+    }
+  } catch (e) {
+    if (field) { field.focus(); field.select(); }
+    say("err", "The browser did not allow copying. The text is selected: press Ctrl+C (or ⌘C) to copy it.");
+  }
 }
 const enc = encodeURIComponent;
 
@@ -662,7 +967,59 @@ const S = {
   traceId: null, trace: null, traceError: null,
   chain: {},                           // request id -> { txid, view, error }: what the node shows of its transaction
   form: null,                          // { addr, version, fields: { key: { kind, input, note } } }
+  view: null,                          // "new" for the new-wallet view
+  setup: null, setupError: null,       // GET /owner/setup
+  nw: { custody: null, policy: null, form: null, agentName: "" },   // the new wallet being composed
+  srcHash: {},                         // policy id -> { source, hash, computed, error }: the SHA-256 the page computed of the host's source
+  review: null,                        // the body and the amount fixed when Review opened: exactly what "Sign and create" sends
+  agent: null, agentFor: null, agentError: null,                    // GET /owner/wallets/{addr}/agent
+  funding: null, fundingKey: null, fundingWant: null, fundingError: null,  // GET /owner/wallets/{addr}/funding
+  scrollTo: null,                      // a section to bring into view once the selected wallet is shown
 };
+
+// The funding amount the owner chose at creation, kept per wallet in this browser.
+function keptAmount(addr) { try { return localStorage.getItem("allowit-console-funding:" + addr) || ""; } catch (e) { return ""; } }
+function keepAmount(addr, v) { try { if (v) localStorage.setItem("allowit-console-funding:" + addr, v); else localStorage.removeItem("allowit-console-funding:" + addr); } catch (e) { /* not kept */ } }
+const ZEC_RE = /^\d+(\.\d{1,8})?$/;
+const validZec = (s) => ZEC_RE.test(s) && Number(s) > 0;
+const HEX_KEY_RE = /^0[23][0-9a-fA-F]{64}$/;
+
+// A decimal ZEC string as zatoshi, exactly (no floating point).
+function zatOf(s) {
+  const [i, f = ""] = String(s).split(".");
+  return BigInt(i || "0") * 100000000n + BigInt((f + "00000000").slice(0, 8));
+}
+
+// Regtest: the funding view says no outside wallet pays it; until it answers, the network's alias.
+function localChain() {
+  if (S.funding && typeof S.funding.outside_wallet === "boolean") return !S.funding.outside_wallet;
+  const n = (S.setup && S.setup.network) || (S.info && S.info.network);
+  return !!(n && n.alias === "regtest");
+}
+
+// The note beside a line with --host when that host is this machine's loopback address.
+function remoteHostNote(url) {
+  let h = "";
+  try { h = new URL(url).hostname; } catch (e) { return ""; }
+  if (!["127.0.0.1", "localhost", "[::1]", "::1"].includes(h)) return "";
+  return "The host address in this line, " + url + ", is this machine's local address. An agent on another machine needs an address of the host that it can reach.";
+}
+
+// The SHA-256 of a policy's source, computed in the page and compared with the hash the host reports.
+async function checkSource(p) {
+  const c = S.srcHash[p.id];
+  if (c && c.source === p.source && c.hash === p.hash) return;
+  S.srcHash[p.id] = { source: p.source, hash: p.hash, computed: null, error: null };
+  try {
+    if (!window.crypto || !crypto.subtle) throw new Error("this browser offers no SHA-256 here");
+    const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(p.source || "")));
+    const hex = [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    if (S.srcHash[p.id] && S.srcHash[p.id].source === p.source) S.srcHash[p.id].computed = hex;
+  } catch (e) {
+    if (S.srcHash[p.id] && S.srcHash[p.id].source === p.source) S.srcHash[p.id].error = e.message || String(e);
+  }
+  renderBlockers(); renderGuide();
+}
 
 function policyById(id) {
   return ((S.info && S.info.policies) || []).find((p) => p.id === id) || null;
@@ -682,9 +1039,12 @@ async function refresh() {
     ];
     if (!S.info) tasks.push(apiGet("/info").then((v) => { S.info = v; }));
     if (!S.owner || !S.owner.address) tasks.push(fetch("/owner", { cache: "no-store" }).then((r) => r.json()).then((v) => { S.owner = v; }));
+    // The console's own setup facts: the agent keys of this machine change while the owner composes a wallet.
+    const setup = S.view === "new" || !S.setup ? loadSetup() : null;
     const results = await Promise.allSettled(tasks);
     const failed = results.find((r) => r.status === "rejected");
     S.hostError = failed ? failed.reason.message : null;
+    await setup;
     if (S.sel) await refreshWallet();
   } finally {
     busy = false;
@@ -714,8 +1074,58 @@ async function refreshWallet() {
     } catch (e) { S.limits = null; }
   } else if (!latest) { S.limits = null; S.limitsFor = null; }
   if (S.traceId) await loadTrace(S.traceId, true);
+  if (S.agentFor !== addr) await loadAgent(addr);
+  if ((!S.funding || S.fundingError) && S.fundingWant == null) { if (S.fundingError) S.fundingKey = null; queueFunding(0); }
   await Promise.allSettled(ops.filter((o) => o.txid).slice(0, 25).map((o) => loadChain(o.request_id, o.txid, o.status)));
 }
+
+async function loadSetup() {
+  try { S.setup = await ownerGet("/owner/setup"); S.setupError = null; }
+  catch (e) { S.setupError = e.message; }
+}
+
+async function loadAgent(addr) {
+  try {
+    const v = await ownerGet("/owner/wallets/" + enc(addr) + "/agent");
+    if (S.sel !== addr) return;
+    S.agent = v; S.agentFor = addr; S.agentError = null;
+  } catch (e) {
+    if (S.sel === addr) S.agentError = e.message;
+  }
+}
+
+// The funding request is read again only when the address or the amount changes, a moment after the last keystroke.
+let fundingTimer = null;
+function fundingAmountInput() {
+  const v = $("f-amount").value.trim();
+  if (v === "") return { value: "" };
+  return validZec(v) ? { value: v } : { error: "Write the amount in ZEC: more than 0, at most 8 decimals." };
+}
+function queueFunding(delay) {
+  const addr = S.sel;
+  if (!addr) return;
+  const a = fundingAmountInput();
+  const err = $("f-err");
+  if (a.error) { setText(err, a.error); $("f-amount").setAttribute("aria-invalid", "true"); return; }
+  $("f-amount").removeAttribute("aria-invalid");
+  const key = addr + "|" + a.value;
+  if (key === S.fundingKey || key === S.fundingWant) return;
+  S.fundingWant = key;
+  clearTimeout(fundingTimer);
+  fundingTimer = setTimeout(async () => {
+    try {
+      const v = await ownerGet("/owner/wallets/" + enc(addr) + "/funding" + (a.value ? "?amount_zec=" + enc(a.value) : ""));
+      if (S.fundingWant !== key) return;
+      S.funding = v; S.fundingKey = key; S.fundingError = null;
+    } catch (e) {
+      if (S.fundingWant !== key) return;
+      S.fundingError = e.message; S.fundingKey = key;
+    }
+    S.fundingWant = null;
+    if (S.sel === addr) { keepAmount(addr, a.value); renderFunding(); renderGuide(); }
+  }, delay);
+}
+$("f-amount").addEventListener("input", () => { setText($("f-err"), ""); queueFunding(450); });
 
 // What the chain shows of a request's transaction, read by the host from the node. A mined view does not
 // change, nor does the absence of a lapsed one; anything else is read again at the next refresh.
@@ -758,7 +1168,23 @@ function render() {
   renderHeader();
   renderList();
   renderNotices();
+  renderNone();
   renderWallet();
+  renderNew();
+  renderGuide();
+}
+
+// The main column without a selected wallet: the first wallet still to make, or a choice among the wallets.
+function renderNone() {
+  const show = !S.sel && S.view !== "new";
+  $("nowallet").hidden = !show;
+  if (!show) return;
+  const none = !!S.owner && !myWallets().length;
+  setText($("nw-none-title"), none ? "No wallet yet" : "Choose a wallet");
+  setText($("nw-none-text"), none
+    ? "Create a wallet with one of this host's policies, fund it from your Zcash wallet and give your agent one line. Every step is signed here with your owner key."
+    : "Your wallets are on the left. Each one shows its balance, its limits, the questions that wait for you and every request of its agent.");
+  $("b-new-2").className = none ? "btn btn-primary" : "btn";
 }
 
 function renderHeader() {
@@ -787,8 +1213,10 @@ function renderList() {
   const mine = myWallets();
   setText($("w-count"), mine.length ? String(mine.length) : "");
   if (!S.owner) { clear(list, el("li", { class: "empty", style: "padding:0 10px", text: "Loading…" })); return; }
+  const nb = $("b-new");
+  if (S.view === "new") nb.setAttribute("aria-current", "page"); else nb.removeAttribute("aria-current");
   if (!mine.length) {
-    clear(list, el("li", { class: "empty", style: "padding:0 10px;font-size:13px", text: "No wallet on this host has this owner key. Create one with azc wallet create --owner <key>." }));
+    if (!list.querySelector(".nav-empty")) clear(list, el("li", { class: "small muted nav-empty", text: "Your wallets will appear here." }));
     return;
   }
   clear(list, mine.map((w) => {
@@ -824,9 +1252,18 @@ function answerNow(addr) {
 }
 
 function select(addr) {
-  if (S.sel === addr) return;
+  if (S.sel === addr && S.view !== "new") return;
+  S.view = null;
   S.sel = addr;
   S.wallet = null; S.walletError = null;
+  S.agent = null; S.agentFor = null; S.agentError = null;
+  S.funding = null; S.fundingKey = null; S.fundingWant = null; S.fundingError = null;
+  clearTimeout(fundingTimer);
+  $("f-amount").value = keptAmount(addr);
+  setText($("f-err"), ""); setText($("f-faucet-msg"), ""); setText($("a-err"), "");
+  $("a-prompt").value = ""; $("f-address").value = ""; $("f-uri").value = "";
+  clear($("f-qr"), el("span", { class: "qr-wait", text: "Preparing the payment request…" }));
+  $("f-qr").dataset.key = "";
   S.limits = null; S.limitsFor = null;
   S.traceId = null; S.trace = null; S.traceError = null;
   S.form = null;
@@ -842,16 +1279,22 @@ function fact(label, value, cls) {
   return el("div", {}, el("dt", { text: label }), value instanceof Node ? el("dd", { class: cls || null }, value) : el("dd", { class: cls || null, text: value == null ? "—" : String(value) }));
 }
 
-const LINKS = [["s-held", "Approval"], ["s-wallet", "Wallet"], ["s-limits", "Limits"], ["s-params", "Parameters"], ["s-history", "History"], ["s-usage", "Usage"], ["s-owner", "Stop and return funds"]];
+// The order of the app's policy page; Limits stand in the column on the right.
+const LINKS = [["s-held", "Approval"], ["s-wallet", "Wallet"], ["s-funding", "Funding"], ["s-agent", "Agent access"], ["s-params", "Parameters"], ["s-history", "History"], ["s-usage", "Usage"], ["s-owner", "Stop and return funds"], ["s-limits", "Limits"]];
+function scrollToSection(id) { const s = $(id); if (s && !s.hidden) s.scrollIntoView({ behavior: "smooth", block: "start" }); }
 function renderLinks() {
-  clear($("w-links"), LINKS.filter(([id]) => !$(id).hidden).map(([id, label]) =>
-    el("a", { href: "#" + id, onclick: (e) => { e.preventDefault(); $(id).scrollIntoView({ behavior: "smooth", block: "start" }); } }, label)));
+  const ids = LINKS.filter(([id]) => !$(id).hidden);
+  const key = ids.map(([id]) => id).join(",");
+  const nav = $("w-links");
+  if (nav.dataset.key === key) return;
+  nav.dataset.key = key;
+  clear(nav, ids.map(([id, label]) =>
+    el("a", { href: "#" + id, onclick: (e) => { e.preventDefault(); scrollToSection(id); } }, label)));
 }
 
 function renderWallet() {
-  const show = !!S.sel;
+  const show = !!S.sel && S.view !== "new";
   $("wv").hidden = !show;
-  $("nowallet").hidden = show;
   if (!show) return;
   const w = S.wallet;
   if (!w) {
@@ -911,8 +1354,169 @@ function renderWallet() {
   renderForm(w);
   renderOps(w);
   renderTrace();
+  renderFunding();
+  renderAgent();
   renderLinks();
+  if (S.scrollTo) { const id = S.scrollTo; S.scrollTo = null; requestAnimationFrame(() => scrollToSection(id)); }
 }
+
+// ----- funding: the payment request, its QR code, the deposit, the local faucet -----
+
+// The QR code as SVG: one path of dark modules on a white ground with a quiet zone of four modules.
+function qrSvg(qr) {
+  const NS = "http://www.w3.org/2000/svg";
+  const rows = (qr && qr.rows) || [];
+  const n = qr && qr.size ? qr.size : rows.length;
+  const q = 4, dim = n + 2 * q;
+  const s = document.createElementNS(NS, "svg");
+  for (const [k, v] of Object.entries({ viewBox: "0 0 " + dim + " " + dim, "shape-rendering": "crispEdges", "aria-hidden": "true", focusable: "false" })) s.setAttribute(k, v);
+  const bg = document.createElementNS(NS, "rect");
+  for (const [k, v] of Object.entries({ width: dim, height: dim, fill: "#ffffff" })) bg.setAttribute(k, String(v));
+  let d = "";
+  rows.forEach((row, y) => {
+    let x = 0;
+    while (x < row.length) {
+      if (row[x] !== "1") { x++; continue; }
+      let run = 1;
+      while (x + run < row.length && row[x + run] === "1") run++;
+      d += "M" + (x + q) + " " + (y + q) + "h" + run + "v1h-" + run + "z";
+      x += run;
+    }
+  });
+  const p = document.createElementNS(NS, "path");
+  p.setAttribute("d", d);
+  p.setAttribute("fill", "#000000");
+  s.append(bg, p);
+  return s;
+}
+
+function faucetShown() {
+  const f = S.funding;
+  return !!((S.setup && S.setup.faucet && S.setup.faucet.available) || (f && f.outside_wallet === false));
+}
+
+function renderFunding() {
+  const w = S.wallet;
+  const sec = $("s-funding");
+  sec.hidden = !w || w.config.closed;
+  if (sec.hidden) return;
+  const cu = custodyOf(w.profile.address, w.profile);
+  setText($("f-lead"), cu === "z"
+    ? "Send ZEC to this wallet from your own Zcash wallet: scan the code or copy the payment request. The address takes Orchard funds only, so pay from a wallet that sends to a unified address with an Orchard receiver. The page sees the deposit by itself."
+    : "Send ZEC to this wallet from your own Zcash wallet: scan the code or copy the payment request. The page sees the deposit by itself.");
+  const f = S.funding;
+  const addr = (f && f.address) || w.profile.address;
+  if ($("f-address").value !== addr) $("f-address").value = addr;
+  const uri = f ? f.uri : "";
+  if ($("f-uri").value !== (uri || "")) $("f-uri").value = uri || "";
+  $("f-copy-uri").disabled = !uri;
+  const qrBox = $("f-qr");
+  const qrKey = f && f.qr ? f.uri + "|" + f.qr.size : "";
+  if (qrBox.dataset.key !== qrKey) {
+    qrBox.dataset.key = qrKey;
+    if (qrKey) { clear(qrBox, qrSvg(f.qr)); qrBox.setAttribute("aria-label", "QR code of the payment request " + f.uri); }
+    else clear(qrBox, el("span", { class: "qr-wait", text: S.fundingError ? "No payment request." : "Preparing the payment request…" }));
+  }
+  if (S.fundingError && !$("f-amount").hasAttribute("aria-invalid")) setText($("f-err"), "The console did not make the payment request: " + S.fundingError);
+  else if (!S.fundingError && !$("f-amount").hasAttribute("aria-invalid")) setText($("f-err"), "");
+
+  // The deposit shows in the balance the page polls already.
+  const bal = w.balance_zat;
+  const want = f && f.amount_zec ? f.amount_zec : null;
+  const dep = $("f-deposit");
+  const got = bal != null && Number(bal) > 0;
+  const enough = got && (!want || BigInt(String(bal)) >= zatOf(want));
+  dep.dataset.state = got ? "received" : "waiting";
+  const t = $("f-deposit-text");
+  const text = bal == null ? "Waiting for the node: the balance cannot be read now."
+    : !got ? "Waiting for the deposit…" + (want ? " (" + want + " ZEC requested)" : "")
+    : enough ? "Received " + zec(bal) + " ZEC" + (want ? " of " + want + " ZEC requested" : "") + ". The wallet is funded."
+    : "Received " + zec(bal) + " of " + want + " ZEC requested.";
+  if (t.textContent !== text) {
+    clear(t, got ? [el("b", { text: "Received" }), text.slice("Received".length)] : text);
+  }
+
+  const showFaucet = faucetShown();
+  $("f-faucet").hidden = !showFaucet;
+  if (showFaucet) {
+    const local = localChain();
+    const note = f && f.outside_wallet === false && f.note ? f.note
+      : "The console's key store has a faucet key for this network: it pays the requested amount to this wallet, for a test run.";
+    setText($("f-note"), note);
+    setText($("f-faucet-label"), local ? "Pay from the local faucet" : "Pay from the faucet key");
+    const a = fundingAmountInput();
+    $("f-faucet-btn").disabled = !a.value || !!a.error;
+    $("f-faucet-btn").title = a.value ? "" : "Set an amount first";
+  }
+}
+
+$("f-copy-address").onclick = (e) => copyText($("f-address").value, $("f-address"), e.currentTarget);
+$("f-copy-uri").onclick = (e) => copyText($("f-uri").value, $("f-uri"), e.currentTarget);
+for (const id of ["f-address", "f-uri", "n-setup-line", "a-prompt"]) $(id).addEventListener("focus", (e) => e.currentTarget.select());
+$("f-faucet-btn").prepend(icon("droplet", 14));
+
+$("f-faucet-btn").onclick = async (ev) => {
+  const w = S.wallet; if (!w) return;
+  const a = fundingAmountInput();
+  if (!a.value || a.error) return;
+  const m = $("f-faucet-msg");
+  await act(ev.currentTarget, async () => {
+    try {
+      const v = await ownerPost("/owner/wallets/" + enc(w.profile.address) + "/faucet", { amount_zec: a.value });
+      m.className = "inline-msg ok";
+      setText(m, (localChain() ? "The local faucet sent " : "The faucet key sent ") + (v.amount_zec || a.value) + " ZEC in " + v.txid + ". The balance shows it once the node sees it.");
+      await refresh();
+    } catch (e) { m.className = "inline-msg err"; setText(m, "The faucet did not pay: " + e.message); }
+  });
+};
+
+// ----- agent access: the prompt line, the server key, the wallet profile, the Custody Z share -----
+
+function renderAgent() {
+  const w = S.wallet;
+  const a = S.agent;
+  const addr = w.profile.address;
+  const prompt = a ? a.prompt_line : "";
+  if ($("a-prompt").value !== (prompt || "")) $("a-prompt").value = prompt || "";
+  $("a-copy").disabled = !prompt;
+  const href = "/owner/wallets/" + enc(addr) + "/profile";
+  if ($("a-profile").getAttribute("href") !== href) {
+    $("a-profile").setAttribute("href", href);
+    $("a-profile").setAttribute("download", "allowit-zcash-" + addr.slice(0, 12) + ".json");
+  }
+  $("a-profile-note").hidden = custodyOf(addr, w.profile) !== "z";
+  const remote = a && a.host_url ? remoteHostNote(a.host_url) : "";
+  setText($("a-remote"), remote);
+  $("a-remote").hidden = !remote;
+  setText($("a-err"), S.agentError && !a ? "The console did not report the agent access: " + S.agentError : "");
+  const factsKey = a ? [a.public_key, a.local_name, a.server_key, a.host_url].join("|") : "none:" + w.profile.agent + w.profile.server;
+  const box = $("a-facts");
+  if (box.dataset.key !== factsKey) {
+    box.dataset.key = factsKey;
+    clear(box,
+      fact("Agent public key", el("span", {}, el("span", { text: (a && a.public_key) || w.profile.agent }), a && a.local_name ? el("span", { class: "muted", style: "font-family:var(--sans)", text: " · key " + a.local_name + " on this machine" }) : null)),
+      fact("Server public key", (a && a.server_key) || w.profile.server),
+      a && a.host_url ? fact("Host", a.host_url) : null);
+  }
+  const share = a && a.share;
+  const sb = $("a-share");
+  const shareKey = share && share.needed ? "file:" + (share.file || "") : "";
+  sb.hidden = !shareKey;
+  if (sb.dataset.key !== shareKey) {
+    sb.dataset.key = shareKey;
+    if (shareKey && !share.file) {
+      clear(sb,
+        el("div", { class: "share-note-head" }, icon("key", 16), "The handover file is no longer on this machine"),
+        el("p", { text: "The agent's share of the Custody Z key was written to a file here, and that file is gone. If the agent has imported it with azc keys import-share, there is nothing more to do. Otherwise the share is lost: the agent cannot sign for this wallet, so withdraw or close it and create a new wallet." }));
+    } else if (shareKey) {
+      clear(sb,
+        el("div", { class: "share-note-head" }, icon("key", 16), "Hand the agent its key share"),
+        el("p", {}, "The agent's share of the Custody Z key is in a file on this machine: ", el("span", { class: "mono", text: share.file }), "."),
+        el("p", { text: "Move it to the agent's machine over a private channel, never through a chat or an unencrypted mail. There the agent imports it with azc keys import-share. Whoever holds this file and the agent's key can sign the agent's half: delete the file here once the agent has it." }));
+    } else clear(sb);
+  }
+}
+$("a-copy").onclick = (e) => copyText($("a-prompt").value, $("a-prompt"), e.currentTarget);
 
 // Rust, lightly marked: keywords, types, strings, numbers and comments, each as a text span.
 function highlight(src) {
@@ -1146,35 +1750,41 @@ function updateNote(f) {
   setText(f.note, r.error ? "Expected " + r.error + "." : noteFor(f.key, f.kind, r.value));
 }
 
-function buildForm(w) {
-  const params = w.config.params;
-  const box = $("p-form");
+// The parameter fields of a policy into `box`; `prefix` keeps the ids of two forms apart. `onChange` runs after each edit.
+function buildFields(params, box, prefix, onChange) {
   const fields = {};
   const rows = [];
   for (const [k, v] of Object.entries(params)) {
     const kind = kindOf(v);
+    const id = prefix + k;
     let input;
-    if (kind === "bool") input = el("input", { type: "checkbox", id: "p-" + k });
-    else if (kind === "json" || (kind === "str" && v.length > 50)) input = el("textarea", { id: "p-" + k, class: kind === "json" ? "mono" : "", rows: kind === "json" ? 4 : 2, spellcheck: "false" });
-    else input = el("input", { type: "text", id: "p-" + k, class: "mono", autocomplete: "off", spellcheck: "false" });
+    if (kind === "bool") input = el("input", { type: "checkbox", id });
+    else if (kind === "json" || (kind === "str" && v.length > 50)) input = el("textarea", { id, class: kind === "json" ? "mono" : "", rows: kind === "json" ? 4 : 2, spellcheck: "false" });
+    else input = el("input", { type: "text", id, class: "mono", autocomplete: "off", spellcheck: "false" });
     const note = el("div", { class: "note field-hint" });
     const f = { key: k, kind, input, note, orig: v, dirty: false };
     const onEdit = () => {
       f.dirty = JSON.stringify(fromInput(f.kind, f).value) !== JSON.stringify(f.orig) || !!fromInput(f.kind, f).error;
       f.input.classList.toggle("edited", f.dirty);
       updateNote(f);
+      if (onChange) onChange();
     };
     input.addEventListener("input", onEdit);
     input.addEventListener("change", onEdit);
     fields[k] = f;
     const wide = kind === "json" || kind === "strlist" || kind === "numlist" || kind === "str";
     rows.push(el("div", { class: "field" + (wide ? " wide" : ""), "data-key": k },
-      el("label", { for: "p-" + k }, humanKey(k), el("span", { class: "key", text: k + " · " + KIND_LABEL[kind] })),
+      el("label", { for: id }, humanKey(k), el("span", { class: "key", text: k + " · " + KIND_LABEL[kind] })),
       input, note));
     setField(f, v);
   }
   if (!rows.length) rows.push(el("p", { class: "empty wide", text: "This policy takes no parameters." }));
   clear(box, rows);
+  return fields;
+}
+
+function buildForm(w) {
+  const fields = buildFields(w.config.params, $("p-form"), "p-");
   S.form = { addr: w.profile.address, version: w.config.version, fields };
 }
 
@@ -1283,18 +1893,24 @@ $("b-withdraw").onclick = async (ev) => {
 $("b-close").onclick = async (ev) => {
   const w = S.wallet; if (!w) return;
   const dest = (S.owner && S.owner.address) || "your owner address";
+  const toField = el("input", { type: "text", id: "close-to", class: "mono", autocomplete: "off", spellcheck: "false", placeholder: "empty = your owner address", "aria-describedby": "close-to-hint" });
   const body = el("div", {},
     el("p", { text: "Closing " + w.profile.address + " does three things, each signed with your owner key:" }),
     el("ol", {},
       el("li", { text: "pauses the wallet, if it is not paused yet;" }),
-      el("li", { text: "sweeps all of its funds (" + zec(w.balance_zat) + " ZEC, less the fee) to your owner address " + dest + ";" }),
+      el("li", { text: "sweeps all of its funds (" + zec(w.balance_zat) + " ZEC, less the fee) to the address below, or to your owner address " + dest + " when it is empty;" }),
       el("li", { text: "approves a final version that marks the wallet closed." })),
+    el("div", { class: "field", style: "white-space:normal" },
+      el("label", { for: "close-to" }, "Return funds to address"),
+      toField,
+      el("div", { class: "field-hint", id: "close-to-hint", text: "Optional. A Zcash address of your own wallet; the sweep goes there." })),
     el("p", {}, el("b", { text: "This cannot be undone." }), " The host will never co-sign for this wallet again, and the wallet cannot be reopened."));
   if (!await ask("Close this wallet for good?", body, "Close and sweep", true)) return;
+  const to = toField.value.trim();
   await act(ev.currentTarget, async () => {
     try {
-      const v = await ownerPost("/owner/wallets/" + enc(w.profile.address) + "/close");
-      say("ok", "Closed at version " + v.version + "." + (v.sweep ? " Swept " + zec(v.sweep.amount_zat) + " ZEC in " + v.sweep.txid + "." : " There was nothing to sweep."), true);
+      const v = await ownerPost("/owner/wallets/" + enc(w.profile.address) + "/close", to ? { to } : {});
+      say("ok", "Closed at version " + v.version + "." + (v.sweep ? " Swept " + zec(v.sweep.amount_zat) + " ZEC" + (to ? " to " + to : "") + " in " + v.sweep.txid + "." : " There was nothing to sweep."), true);
       await refresh();
     } catch (e) { say("err", "Close failed: " + e.message + "\nSome steps may have happened already; the wallet view shows its state.", true); }
   });
@@ -1462,11 +2078,439 @@ function renderTrace() {
     chainPanel(S.traceId, sortedOps(S.wallet).find((x) => x.request_id === S.traceId) || { txid: sum.txid, status: sum.status }));
 }
 
+// ----- the new wallet: kind, policy, agent key and funding -----
+
+const KIND_TEXT = {
+  t: { about: "Transparent: a 2-of-2 script of agent and server, with an owner branch. Every payment is public, open to audit.",
+    keys: "Agent and server sign together; you withdraw alone through the owner branch", chain: "Payer, recipient and amount are public" },
+  z: { about: "Shielded: an Orchard key split between agent and server (FROST, experimental and unaudited). Payer, recipient and amount are hidden.",
+    keys: "One Orchard key, split between agent and server", chain: "Payer, recipient and amount are hidden" },
+};
+
+// The kinds the console offers: from its setup, or, until that answers, from the host's list.
+function custodies() {
+  if (S.setup && Array.isArray(S.setup.custodies)) return S.setup.custodies;
+  const ids = (S.info && S.info.custodies) || ["t"];
+  return ["t", "z"].map((id) => ({ id, available: ids.includes(id), reason: ids.includes(id) ? null : "this host serves no Custody Z wallet." }));
+}
+const kindAvailable = (id) => { const k = custodies().find((c) => c.id === id); return !!(k && k.available); };
+function networkName() {
+  const n = (S.setup && S.setup.network) || (S.info && S.info.network);
+  return n ? n.label || n.alias || n.id : "Zcash";
+}
+
+function openNew() {
+  S.view = "new";
+  S.sel = null; S.wallet = null;
+  if (location.hash !== "#new") history.replaceState(null, "", "#new");
+  render();
+  window.scrollTo(0, 0);
+  refresh();
+}
+$("b-new").onclick = openNew;
+$("b-new-2").onclick = openNew;
+clear($("i-new"), icon("plus", 14));
+$("i-new").style.display = "inline-flex";
+
+function renderKinds() {
+  const list = $("n-kinds-list");
+  const ks = custodies();
+  const key = JSON.stringify(ks);
+  if (S.nw.custody == null || !kindAvailable(S.nw.custody)) {
+    // An owner who has chosen no kind starts with the first available one.
+    const first = ks.find((k) => k.available);
+    S.nw.custody = first ? first.id : null;
+  }
+  if (list.dataset.key !== key) {
+    list.dataset.key = key;
+    clear(list, ks.map((k) => {
+      const cu = CUSTODY[k.id] || { name: k.id, icon: "wallet" };
+      const tx = KIND_TEXT[k.id] || { about: "", keys: "—", chain: "—" };
+      const id = "n-kind-" + k.id;
+      return el("div", { class: "wallet-kind", "data-kind": k.id, "data-available": String(!!k.available) },
+        el("input", { type: "radio", name: "n-kind", id, value: k.id, "aria-disabled": k.available ? null : "true", "aria-describedby": id + "-about",
+          onchange: (e) => { if (k.available) { S.nw.custody = k.id; renderNew(); renderGuide(); } else { e.currentTarget.checked = false; syncKinds(); } } }),
+        el("div", { class: "wallet-kind-body" },
+          el("span", { class: "wallet-kind-title" }, icon(cu.icon, 14), el("label", { for: id, text: cu.name })),
+          el("span", { class: "wallet-kind-about", id: id + "-about" },
+            k.available ? null : el("span", { class: "wallet-kind-unavailable", text: "Not available: " + (k.reason || "this host cannot serve it now.") }),
+            el("span", { class: "field-hint", text: tx.about }),
+            el("dl", { class: "wallet-kind-terms" }, el("dt", { text: "Keys" }), el("dd", { text: tx.keys }), el("dt", { text: "On chain" }), el("dd", { text: tx.chain })))));
+    }));
+  }
+  syncKinds();
+}
+function syncKinds() {
+  for (const input of $("n-kinds-list").querySelectorAll("input[type=radio]")) input.checked = input.value === S.nw.custody;
+}
+
+function renderPolicies() {
+  const list = $("n-policies-list");
+  const pols = (S.info && S.info.policies) || [];
+  const key = pols.map((p) => p.id + ":" + p.hash).join(",");
+  if (list.dataset.key !== key) {
+    list.dataset.key = key;
+    clear(list, pols.length ? pols.map((p) => {
+      const id = "n-pol-" + p.id;
+      return el("div", { class: "wallet-kind", "data-policy": p.id, "data-available": "true" },
+        el("input", { type: "radio", name: "n-policy", id, value: p.id, "aria-describedby": id + "-about", onchange: () => choosePolicy(p.id) }),
+        el("div", { class: "wallet-kind-body" },
+          el("span", { class: "wallet-kind-title" }, el("label", { for: id, text: p.title })),
+          el("span", { class: "wallet-kind-about", id: id + "-about" },
+            el("span", { class: "field-hint" }, "Policy ", el("span", { class: "mono", text: p.id }), " · SHA-256 ", el("span", { class: "mono", title: p.hash, text: String(p.hash || "").slice(0, 12) + "…" })))));
+    }) : el("p", { class: "empty", text: S.info ? "This host lists no policy." : "Loading the host's policies…" }));
+  }
+  for (const input of list.querySelectorAll("input[type=radio]")) input.checked = input.value === S.nw.policy;
+}
+
+function choosePolicy(id) {
+  const p = policyById(id);
+  if (!p) return;
+  S.nw.policy = id;
+  const params = p.example_params || {};
+  S.nw.form = { policyId: id, fields: buildFields(params, $("n-form"), "n-p-", () => { renderBlockers(); renderGuide(); }) };
+  $("n-policy-body").hidden = false;
+  setText($("n-src-hash"), p.hash);
+  const srcText = $("n-src-text");
+  if (srcText.dataset.src !== p.source) { srcText.dataset.src = p.source || ""; clear(srcText, highlight(p.source || "The host lists no source for this policy.")); }
+  checkSource(p);
+  renderNew();
+  renderGuide();
+}
+
+function renderAgentChoice() {
+  const sel = $("n-agent-local");
+  const agents = (S.setup && S.setup.agents) || [];
+  const key = JSON.stringify(agents);
+  if (sel.dataset.key !== key) {
+    sel.dataset.key = key;
+    clear(sel, el("option", { value: "", text: agents.length ? "None: use the pasted key" : "No agent key on this machine" }),
+      agents.map((a) => el("option", { value: a.name, text: a.name + " · " + compact(a.public_key, 8, 6) })));
+    sel.value = agents.some((a) => a.name === S.nw.agentName) ? S.nw.agentName : "";
+    if (!sel.value) S.nw.agentName = "";
+  }
+  if (sel.value !== S.nw.agentName) sel.value = agents.some((a) => a.name === S.nw.agentName) ? S.nw.agentName : "";
+  const line = (S.setup && S.setup.agent_setup_line) || "";
+  if ($("n-setup-line").value !== line) $("n-setup-line").value = line;
+  $("n-copy-setup").disabled = !line;
+  if (!line) $("n-setup-line").placeholder = S.setupError ? "The console did not report its setup: " + S.setupError : "Loading…";
+  const remote = S.setup && S.setup.host_url ? remoteHostNote(S.setup.host_url) : "";
+  setText($("n-setup-remote"), remote ? remote + " The line stays as it is for an agent on this machine." : "");
+  $("n-setup-remote").hidden = !remote;
+  // One source of the agent key at a time: the pasted key, or a key on this machine.
+  const keyField = $("n-agent-key");
+  const local = agents.find((a) => a.name === S.nw.agentName);
+  keyField.placeholder = local ? "Paste a key here to use it instead of the key " + local.name : "02… or 03…, 66 hex characters";
+  const using = local ? "Using the key " + local.name + " on this machine. The pasted key is not used."
+    : keyField.value.trim() ? "Using the pasted key. No key on this machine is used." : "";
+  setText($("n-agent-using"), using);
+}
+
+// Choosing a local key clears the pasted key; typing a key sets the choice to the pasted key.
+function useLocalAgent(name) {
+  S.nw.agentName = name;
+  if (name) $("n-agent-key").value = "";
+  $("n-agent-local").value = name;
+  renderAgentChoice(); renderBlockers(); renderGuide();
+}
+
+// The agent the new wallet gets: a local key by name, or a pasted public key.
+function chosenAgent() {
+  const agents = (S.setup && S.setup.agents) || [];
+  const local = agents.find((a) => a.name === S.nw.agentName);
+  if (local) return { body: { name: local.name }, public_key: local.public_key, local: local.name };
+  const k = $("n-agent-key").value.trim();
+  return k ? { body: { public_key: k }, public_key: k, local: null } : null;
+}
+
+// What stops the review before any signature, in the order the owner fixes them, as the app lists them.
+function newBlockers() {
+  const out = [];
+  if (!S.owner || !S.owner.public_key) out.push("The console has not reported its owner key yet.");
+  const ks = custodies();
+  const k = ks.find((c) => c.id === S.nw.custody);
+  if (!k) out.push(ks.length ? "Choose a wallet kind: no kind is available on this host now." : "Choose a wallet kind.");
+  else if (!k.available) out.push((CUSTODY[k.id] ? CUSTODY[k.id].name : k.id) + " is not available: " + (k.reason || "this host cannot serve it now."));
+  if (!S.nw.policy) out.push("Choose a policy.");
+  else {
+    const p = policyById(S.nw.policy);
+    const c = p ? S.srcHash[p.id] : null;
+    if (!p) out.push("The host no longer lists the policy " + S.nw.policy + ". Choose a policy.");
+    else if (!c || (!c.computed && !c.error)) out.push("Checking the SHA-256 of the policy source…");
+    else if (c.error) out.push("The page cannot check the SHA-256 of the policy source: " + c.error + ".");
+    else if (c.computed !== String(p.hash || "").toLowerCase()) out.push("The policy source does not match its SHA-256: the host reports " + (p.hash || "no hash") + ", the source shown hashes to " + c.computed + ". Do not sign it.");
+  }
+  if (S.nw.policy && S.nw.form) {
+    for (const [key, f] of Object.entries(S.nw.form.fields)) {
+      const r = fromInput(f.kind, f);
+      if (r.error) out.push("Parameter " + key + ": expected " + r.error + ".");
+    }
+  }
+  const a = chosenAgent();
+  if (!a) out.push("Give the agent public key: paste the key your agent printed, or use a key on this machine.");
+  else if (!a.local && !HEX_KEY_RE.test(a.public_key)) out.push("The agent public key is not a public key: it has 66 hex characters and starts with 02 or 03.");
+  else if (S.owner && a.public_key.toLowerCase() === String(S.owner.public_key).toLowerCase()) out.push("The agent public key is your owner key. Give the public key of the agent's own key.");
+  const amt = $("n-amount").value.trim();
+  if (!validZec(amt)) out.push("Set the funding amount in ZEC: more than 0, at most 8 decimals.");
+  if (!S.setup) out.push(S.setupError ? "The console did not report its setup: " + S.setupError : "The console has not reported its setup yet.");
+  return out;
+}
+
+function renderBlockers() {
+  const b = newBlockers();
+  const box = $("n-blockers");
+  const key = b.join("\n");
+  if (box.dataset.key !== key) {
+    box.dataset.key = key;
+    clear(box, b.length ? [el("p", { text: "Before you can sign:" }), el("ul", {}, b.map((t) => el("li", { text: t })))] : []);
+  }
+  $("n-review").disabled = b.length > 0;
+}
+
+function renderNew() {
+  const show = S.view === "new";
+  $("nv").hidden = !show;
+  document.querySelector(".main").classList.toggle("mode-new", show);
+  if (!show) return;
+  setText($("nv-lead"), "An agent wallet on " + networkName() + ": the agent pays within a policy of this host, and the host co-signs only what the policy allows. You keep an owner key that can pause, change and close it.");
+  renderKinds();
+  renderPolicies();
+  renderAgentChoice();
+  renderBlockers();
+}
+
+$("n-agent-key").addEventListener("input", (e) => {
+  if (e.currentTarget.value.trim() && S.nw.agentName) S.nw.agentName = "";
+  renderAgentChoice(); renderBlockers(); renderGuide();
+});
+$("n-amount").addEventListener("input", () => { renderBlockers(); renderGuide(); });
+$("n-agent-local").addEventListener("change", (e) => useLocalAgent(e.currentTarget.value));
+$("n-copy-setup").onclick = (e) => copyText($("n-setup-line").value, $("n-setup-line"), e.currentTarget);
+$("n-new-key").onclick = async (ev) => {
+  const agents = (S.setup && S.setup.agents) || [];
+  const names = new Set(agents.map((a) => a.name));
+  let name = "agent";
+  for (let i = 2; names.has(name); i++) name = "agent-" + i;
+  const m = $("n-local-msg");
+  setText(m, "");
+  await act(ev.currentTarget, async () => {
+    try {
+      const v = await ownerPost("/owner/agents", { name });
+      if (S.setup) S.setup.agents = [...agents.filter((a) => a.name !== v.name), { name: v.name, public_key: v.public_key }];
+      $("n-agent-local").dataset.key = "";
+      useLocalAgent(v.name);
+      say("ok", "Made the key " + v.name + " on this machine. Its public key is " + v.public_key + ".");
+      await loadSetup();
+      $("n-agent-local").dataset.key = "";
+      useLocalAgent(v.name);
+    } catch (e) { clear(m, icon("alert", 14), el("span", { text: "No key was made: " + e.message })); }
+  });
+};
+
+// ----- review and sign -----
+
+function reviewFacts() {
+  const p = policyById(S.nw.policy);
+  const a = chosenAgent();
+  const cu = CUSTODY[S.nw.custody];
+  const params = {};
+  for (const [k, f] of Object.entries(S.nw.form ? S.nw.form.fields : {})) params[k] = fromInput(f.kind, f).value;
+  return { p, a, cu, params, amount: $("n-amount").value.trim() };
+}
+
+let reviewBusy = false;
+$("n-review").onclick = () => {
+  if (newBlockers().length) { renderBlockers(); return; }
+  const { p, a, cu, params, amount } = reviewFacts();
+  // What "Sign and create" sends: fixed now, as the dialog shows it, whatever a refresh changes later.
+  S.review = { body: { policy_id: p.id, source_hash: p.hash, params, custody: S.nw.custody, agent: a.body }, amount };
+  const net = networkName();
+  const steps = ["Review and sign", "Funding", "Agent access"];
+  clear($("rv-body"),
+    el("div", { class: "native-setup-intro" }, el("p", { class: "small", text: p.title }), el("span", { class: "native-network", role: "note", text: net })),
+    el("ol", { class: "native-setup-steps", "aria-label": "Wallet setup" }, steps.map((label, i) =>
+      el("li", { "data-state": i === 0 ? "current" : "todo", "aria-current": i === 0 ? "step" : null }, el("span", { "aria-hidden": "true", text: String(i + 1) }), el("b", { text: label })))),
+    el("dl", { class: "facts review-facts" },
+      fact("Network", net, "plain"),
+      fact("Wallet kind", el("span", {}, el("b", { text: cu.name }), " · " + cu.kind), "plain"),
+      fact("Owner key", el("span", {}, S.owner.public_key, S.owner.address ? el("span", { class: "muted", style: "font-family:var(--sans)", text: " · address " + S.owner.address }) : null)),
+      fact("Agent public key", el("span", {}, a.public_key, el("span", { class: "muted", style: "font-family:var(--sans)", text: a.local ? " · key " + a.local + " on this machine" : " · pasted" }))),
+      fact("Funding amount", el("span", {}, amount + " ZEC", el("span", { class: "muted", style: "font-family:var(--sans)", text: " · a payment request after creation; nothing moves now" }))),
+      fact("Policy", el("span", {}, el("span", { class: "mono", text: p.id }), " — " + p.title), "plain"),
+      fact("Source SHA-256", p.hash)),
+    el("h3", { class: "review-sub", text: "Parameters" }),
+    Object.keys(params).length
+      ? el("dl", { class: "facts review-facts review-params" }, Object.entries(params).map(([k, v]) => {
+        const n = noteFor(k, kindOf(v), v);
+        return el("div", {}, el("dt", { text: humanKey(k) }), el("dd", {}, JSON.stringify(v), n ? el("span", { class: "note", text: n }) : null));
+      }))
+      : el("p", { class: "small muted", text: "This policy takes no parameters." }),
+    el("details", { class: "code" },
+      el("summary", { text: "Policy source you sign" }),
+      el("pre", { class: "well" }, highlight(p.source || ""))));
+  clear($("rv-sign"), icon("pen", 14), "The console signs with the owner key on this machine. The key never leaves it.");
+  setText($("rv-err"), ""); setText($("rv-status"), "");
+  $("rv-ok").disabled = false;
+  $("review").showModal();
+  $("rv-cancel").focus();
+};
+
+function closeReview() { if (!reviewBusy) { $("review").close(); S.review = null; } }
+$("rv-close").onclick = closeReview;
+$("rv-cancel").onclick = closeReview;
+$("review").addEventListener("cancel", (e) => { if (reviewBusy) e.preventDefault(); });
+$("review").addEventListener("close", () => { if (!reviewBusy) S.review = null; });
+
+$("rv-ok").onclick = async () => {
+  if (reviewBusy || !S.review) return;
+  const { body, amount } = S.review;
+  reviewBusy = true;
+  for (const id of ["rv-ok", "rv-cancel", "rv-close"]) $(id).disabled = true;
+  setText($("rv-err"), "");
+  setText($("rv-status"), "Signing the first version and creating the wallet…");
+  try {
+    const v = await ownerPost("/owner/wallets", body);
+    keepAmount(v.address, amount);
+    reviewBusy = false;
+    $("review").close();
+    S.review = null;
+    // A new composition starts clean; the kind stays as chosen.
+    S.nw.policy = null; S.nw.form = null; S.nw.agentName = "";
+    $("n-agent-key").value = ""; $("n-policy-body").hidden = true; clear($("n-form"));
+    S.scrollTo = "s-funding";
+    say("ok", "Created " + (CUSTODY[v.custody] ? CUSTODY[v.custody].name : "the") + " wallet " + v.address + " at version " + (v.version || 1) + ". Fund it below, then give the agent its prompt." + (v.share_file ? " The agent's key share is in " + v.share_file + "." : ""));
+    select(v.address);
+  } catch (e) {
+    clear($("rv-err"), icon("alert", 14), el("span", {}, "Refused: ", el("span", { class: "mono", text: e.code || "error" }), e.detail ? " — " + e.detail : e.code ? "" : " — " + e.message));
+    setText($("rv-status"), e.code === "policy_changed"
+      ? "Nothing was created. The host's policy source changed since this page read it: reload the page and review the new source."
+      : "Nothing was created.");
+  } finally {
+    reviewBusy = false;
+    for (const id of ["rv-ok", "rv-cancel", "rv-close"]) $(id).disabled = false;
+  }
+};
+
+// ----- the setup guide (app: src/guide/setup-steps.ts) -----
+
+const STEP_TITLES = [["connect", "Connect your wallet"], ["kind", "Choose a wallet kind"], ["describe", "Describe the policy"], ["agent", "Set the agent key and funding"],
+  ["sign", "Review and sign"], ["handoff", "Give the agent its prompt"], ["payment", "First payment in History"]];
+const STATE_TEXT = { done: "Done", current: "Next", todo: "Later" };
+
+// Every step from facts the console and the host report; the first step that is not done is the current one.
+function guideSteps() {
+  const owner = S.owner && S.owner.public_key ? compact(S.owner.public_key, 6, 6) : null;
+  const done = {}, fact = {}, next = {}, actions = {};
+  done.connect = !!owner;
+  fact.connect = owner ? "Owner key " + owner + " on this machine." : "";
+  next.connect = "The console reads its owner key from the key store on this machine.";
+  if (S.view === "new" || !S.sel) {
+    const k = S.nw.custody && kindAvailable(S.nw.custody) ? CUSTODY[S.nw.custody] : null;
+    const p = S.nw.policy ? policyById(S.nw.policy) : null;
+    const newView = S.view === "new";
+    done.kind = newView && !!k;
+    fact.kind = k ? k.name + " · " + k.kind + "." : "";
+    next.kind = newView ? "Choose how the wallet holds its funds. A kind that this host cannot serve is marked." : "Start a new wallet and choose how it holds its funds.";
+    if (!newView) actions.kind = [["New wallet", openNew]];
+    done.describe = newView && !!p && !(S.nw.form && Object.values(S.nw.form.fields).some((f) => fromInput(f.kind, f).error));
+    fact.describe = p ? p.title + ", from the host's pinned policies." : "";
+    next.describe = "Choose one of the host's pinned policies and set its values. The complete source and its SHA-256 stand below it.";
+    const a = newView ? chosenAgent() : null;
+    const keyOk = !!a && (a.local || HEX_KEY_RE.test(a.public_key)) && !(S.owner && a.public_key.toLowerCase() === String(S.owner.public_key).toLowerCase());
+    const amt = newView ? $("n-amount").value.trim() : "";
+    done.agent = keyOk && validZec(amt);
+    fact.agent = done.agent ? "Agent " + compact(a.public_key, 6, 6) + ", funding " + amt + " ZEC." : "";
+    next.agent = !keyOk
+      ? "Give your agent the setup line: the agent makes its key and tells you the public key. Paste it here, or use a key on this machine, and set the funding amount."
+      : "Set the funding amount in ZEC.";
+    if (!keyOk && S.setup && S.setup.agent_setup_line) actions.agent = [["Copy agent setup line", (e) => copyText(S.setup.agent_setup_line, $("n-setup-line"), e.currentTarget)]];
+    done.sign = false;
+    next.sign = "Check the source, the values, the agent key and the funding amount, then sign. The console signs with the owner key on this machine.";
+    actions.sign = [["Review and sign", () => $("n-review").click(), newBlockers().length > 0]];
+    done.handoff = false; done.payment = false;
+  } else {
+    const w = S.wallet;
+    const c = w.config;
+    const pol = policyById(c.policy_id);
+    const cu = CUSTODY[custodyOf(w.profile.address, w.profile)];
+    const ops = sortedOps(w);
+    const funded = w.balance_zat != null && Number(w.balance_zat) > 0;
+    const payments = ops.filter((o) => o.status === "settled" || o.status === "swap_settled").length;
+    done.kind = true; fact.kind = cu.name + " · " + cu.kind + ".";
+    done.describe = true; fact.describe = (pol ? pol.title : c.policy_id) + ", version " + c.version + ".";
+    done.agent = funded || ops.length > 0;
+    fact.agent = "Agent " + compact(w.profile.agent, 6, 6) + ", funded with " + zec(w.balance_zat) + " ZEC.";
+    if (!funded && ops.length) fact.agent = "Agent " + compact(w.profile.agent, 6, 6) + ".";
+    next.agent = "Agent " + compact(w.profile.agent, 6, 6) + " is set. Fund the wallet: pay the request under Funding from your Zcash wallet" + (faucetShown() ? (localChain() ? ", or from the local faucet" : ", or from the faucet key") : "") + ". The page sees the deposit by itself.";
+    actions.agent = [["Show Funding", () => scrollToSection("s-funding")]];
+    done.sign = true; fact.sign = "Signed. The wallet holds the policy.";
+    done.handoff = ops.length > 0; fact.handoff = "The agent uses this wallet.";
+    next.handoff = "Copy the agent prompt under Agent access and give it to your agent.";
+    actions.handoff = [["Copy agent prompt", (e) => copyText($("a-prompt").value, $("a-prompt"), e.currentTarget), !(S.agent && S.agent.prompt_line)], ["Show Agent access", () => scrollToSection("s-agent")]];
+    done.payment = payments > 0;
+    fact.payment = payments === 1 ? "1 confirmed payment in History." : payments + " confirmed payments in History.";
+    next.payment = (ops.length === 1 ? "The agent sent 1 request" : "The agent sent " + ops.length + " requests") + ". No payment is confirmed yet. History shows each decision.";
+  }
+  const current = STEP_TITLES.map(([id]) => id).find((id) => !done[id]) || null;
+  return STEP_TITLES.map(([id, title]) => {
+    const state = done[id] ? "done" : id === current ? "current" : "todo";
+    const waiting = id === "payment" && current === "handoff";
+    return { id, title, state, text: state === "done" ? fact[id] : state === "current" ? next[id] : waiting ? "No payment yet." : "", actions: state === "current" ? actions[id] || [] : [] };
+  });
+}
+
+// Shown on the new-wallet view, before the first wallet, and on a wallet page until its first settled payment.
+function renderGuide() {
+  const g = $("guide");
+  let show = S.view === "new" || (!S.sel && !!S.owner && !myWallets().length);
+  if (!show && S.sel && S.view !== "new" && S.wallet && S.wallet.profile && S.wallet.profile.address === S.sel && !S.wallet.config.closed) {
+    show = !sortedOps(S.wallet).some((o) => o.status === "settled" || o.status === "swap_settled");
+  }
+  g.hidden = !show;
+  if (!show) { g.dataset.key = ""; return; }
+  const steps = guideSteps();
+  const key = JSON.stringify(steps.map((s) => [s.state, s.text, s.actions.map((a) => [a[0], !!a[2]])]));
+  if (g.dataset.key === key) return;
+  g.dataset.key = key;
+  // A rebuild keeps the keyboard where it was: the focused action is focused again by its label.
+  const focused = g.contains(document.activeElement) ? document.activeElement.dataset.label || document.activeElement.textContent : null;
+  const at = steps.findIndex((s) => s.state === "current");
+  clear(g,
+    el("div", { class: "setup-guide-head" }, el("h2", { class: "section-title", id: "guide-title", text: "Setup" }), at >= 0 ? el("span", { class: "small muted", text: "Step " + (at + 1) + " of " + steps.length }) : null),
+    el("ol", {}, steps.map((s, i) => {
+      const node = el("span", { class: "setup-node", "aria-hidden": "true" });
+      if (s.state === "done") { const c = icon("check", 12); c.setAttribute("stroke-width", "2.5"); node.append(c); } else node.textContent = String(i + 1);
+      return el("li", { "data-step": s.id, "data-state": s.state, "aria-current": s.state === "current" ? "step" : null },
+        node,
+        el("div", { class: "setup-step" },
+          el("span", { class: "setup-step-title" }, s.title, el("span", { class: "sr-only", text: ": " + STATE_TEXT[s.state] })),
+          s.text ? el("span", { class: "setup-step-text", text: s.text }) : null,
+          s.actions.length ? el("span", { class: "setup-step-action" }, s.actions.map(([label, run, disabled], n) =>
+            el("button", { type: "button", class: "btn btn-sm" + (n === 0 ? " btn-primary" : ""), disabled: !!disabled, "data-label": label, onclick: run }, label))) : null));
+    })));
+  if (focused) { const b = [...g.querySelectorAll("button")].find((x) => x.dataset.label === focused || x.textContent === focused); if (b) b.focus(); }
+}
+
 // ----- start -----
 
-(function start() {
+// #new opens the new-wallet view, #w=<address> a wallet; the browser's back and forward follow them.
+function fromHash() {
+  if (location.hash === "#new") { S.view = "new"; S.sel = null; return true; }
   const m = /^#w=(.+)$/.exec(location.hash);
-  if (m) { try { S.sel = decodeURIComponent(m[1]); } catch (e) { S.sel = null; } }
+  if (m) { try { const a = decodeURIComponent(m[1]); if (a !== S.sel || S.view === "new") { select(a); return false; } } catch (e) { /* not an address */ } }
+  return true;
+}
+window.addEventListener("hashchange", () => {
+  if (location.hash === "#new") { if (S.view !== "new") openNew(); return; }
+  fromHash();
+});
+
+(function start() {
+  if (location.hash === "#new") { S.view = "new"; }
+  else {
+    const m = /^#w=(.+)$/.exec(location.hash);
+    if (m) { try { S.sel = decodeURIComponent(m[1]); } catch (e) { S.sel = null; } }
+  }
   render();
   refresh();
   setInterval(refresh, REFRESH_MS);

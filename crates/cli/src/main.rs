@@ -167,6 +167,14 @@ enum Cmd {
         #[arg(long)]
         wallet: String,
     },
+    /// The agent's side of the setup: make its key, read its wallet.
+    // `agent help <wallet>` is a command of its own: clap's `help` subcommand is off here
+    // (`azc agent --help` still prints the help).
+    #[command(disable_help_subcommand = true)]
+    Agent {
+        #[command(subcommand)]
+        cmd: AgentCmd,
+    },
     /// Serves the owner console on this machine; it signs with the owner's local key.
     Console {
         #[arg(long)]
@@ -204,6 +212,24 @@ enum KeysCmd {
         /// The wallet's profile.
         #[arg(long)]
         profile: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum AgentCmd {
+    /// Makes the agent's key when the key store has none of that name, and prints its public
+    /// key for the owner.
+    Setup {
+        #[arg(long, default_value = "agent")]
+        name: String,
+    },
+    /// Reads the wallet's public view: the server key the host reports, the policy, the state
+    /// and the commands to pay with; for Custody Z, the share import while the share is missing.
+    Help {
+        wallet: String,
+        /// The agent's key name. Default: the key of the store that is the wallet's agent.
+        #[arg(long)]
+        agent: Option<String>,
     },
 }
 
@@ -610,6 +636,17 @@ fn main() -> Result<()> {
             });
         }
         Cmd::Forge { key, wallet } => forge(j, &host, &keys, &chain, &key, &wallet)?,
+        Cmd::Agent { cmd } => {
+            // The flags an agent's later commands need besides the defaults.
+            let mut flags = format!(" --host {}", host.base);
+            if let Some(k) = &cli.keys {
+                flags += &format!(" --keys {k}");
+            }
+            if !net.mines {
+                flags += &format!(" --network {}", net.alias);
+            }
+            agent_cmd(j, &host, &keys, &flags, cmd)?
+        }
         Cmd::Console { owner, listen } => {
             let o = keys.load(&owner)?;
             let rt = tokio::runtime::Runtime::new()?;
@@ -800,6 +837,222 @@ fn wallet_cmd(
     Ok(())
 }
 
+/// A key name of the store: letters, digits, '-' and '_' (never a path).
+fn store_key_name(name: &str) -> Result<()> {
+    if name.is_empty()
+        || name.len() > 64
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        bail!("a key name uses letters, digits, '-' and '_'");
+    }
+    Ok(())
+}
+
+/// The name of the store's key whose public key is `pk`, if any.
+fn local_key_named(keys: &Keystore, pk: &allowit_zcash::keys::PubKey) -> Option<String> {
+    let mut names: Vec<String> = std::fs::read_dir(&keys.dir)
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_str()?.strip_suffix(".key")?.to_string();
+            store_key_name(&name).ok()?;
+            let hex = std::fs::read_to_string(e.path()).ok()?;
+            (KeyPair::from_secret_hex(hex.trim()).ok()?.public() == *pk).then_some(name)
+        })
+        .collect();
+    names.sort();
+    names.into_iter().next()
+}
+
+/// The commands an agent pays with under `policy_id`; `<…>` marks what the agent fills in.
+fn pay_commands(policy_id: &str, agent: &str, wallet: &str, flags: &str) -> Vec<String> {
+    let base = format!("--agent {agent} --wallet {wallet}{flags}");
+    match policy_id {
+        "reports" => vec![format!(
+            "azc call <seller-url>/reports/<topic> {base} --max-price <ZEC>"
+        )],
+        "swaps" => vec![format!(
+            "azc swap {base} --amount <ZEC> --asset-out <asset id, such as nep141:usdc-sol> --min-out <base units> --recipient <address on the output chain>"
+        )],
+        _ => vec![format!(
+            "azc pay {base} --to <an approved address> --amount <ZEC>"
+        )],
+    }
+}
+
+fn agent_cmd(
+    j: bool,
+    host: &HostClient,
+    keys: &Keystore,
+    flags: &str,
+    cmd: AgentCmd,
+) -> Result<()> {
+    match cmd {
+        AgentCmd::Setup { name } => {
+            store_key_name(&name)?;
+            let path = keys.dir.join(format!("{name}.key"));
+            let created = !path.exists();
+            let k = if created {
+                keys.create(&name)?
+            } else {
+                keys.load(&path.display().to_string())?
+            };
+            // Shown when the host answers; the key is made without it.
+            let server_key = host.announced_server().ok();
+            let v = json!({
+                "name": name,
+                "public_key": k.public().to_hex(),
+                "created": created,
+                "keys": keys.dir.display().to_string(),
+                "host": host.base,
+                "server_key": server_key,
+                "next": format!("azc agent help <wallet>{flags}"),
+            });
+            print(j, &v, || {
+                let mut s = format!(
+                    "{} agent key {name} in {}.\nTell the owner this public key: {}\n",
+                    if created {
+                        "Made the"
+                    } else {
+                        "The store already has the"
+                    },
+                    keys.dir.display(),
+                    k.public().to_hex()
+                );
+                match &server_key {
+                    Some(sk) => {
+                        s += &format!(
+                            "The host at {} reports server key {sk}. The owner's console shows the same key under Agent access; if the two differ, stop.\n",
+                            host.base
+                        )
+                    }
+                    None => s += &format!("The host at {} did not answer.\n", host.base),
+                }
+                s + &format!(
+                    "When the owner has created the wallet, run: azc agent help <wallet>{flags}"
+                )
+            });
+        }
+        AgentCmd::Help { wallet, agent } => {
+            let info = host.info()?;
+            let server_key = info["server_key"]
+                .as_str()
+                .context("no server key in /info")?
+                .to_string();
+            let w = host.wallet(&wallet)?;
+            let profile = &w["profile"];
+            let agent_pk = allowit_zcash::keys::PubKey::from_hex(
+                profile["agent"]
+                    .as_str()
+                    .context("no agent in the wallet's profile")?,
+            )?;
+            let wallet_server = profile["server"].as_str().unwrap_or_default().to_string();
+            let custody = profile["custody"].as_str().unwrap_or("t").to_string();
+            let name = match agent {
+                Some(a) => {
+                    store_key_name(&a)?;
+                    if keys.load(&a)?.public() != agent_pk {
+                        bail!("the key {a} is not the agent of {wallet}");
+                    }
+                    Some(a)
+                }
+                None => local_key_named(keys, &agent_pk),
+            };
+            // The agent's own read shows a Custody Z wallet's balance too.
+            let view = match &name {
+                Some(n) => host
+                    .as_agent(&keys.load(n)?)
+                    .wallet(&wallet)
+                    .unwrap_or(w.clone()),
+                None => w.clone(),
+            };
+            let policy_id = w["config"]["policy_id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            let commands = pay_commands(
+                &policy_id,
+                name.as_deref().unwrap_or("<your key name>"),
+                &wallet,
+                flags,
+            );
+            let share_missing = custody == "z" && keys.share(&wallet).is_err();
+            let import = share_missing.then(|| {
+                format!(
+                    "azc keys import-share <share file from the owner> --profile <{wallet}.json from the owner's Download public profile>{flags}"
+                )
+            });
+            let v = json!({
+                "wallet": wallet,
+                "host": host.base,
+                "network": info["network"],
+                "server_key": server_key,
+                "wallet_server_key": wallet_server,
+                "server_key_matches": wallet_server == server_key,
+                "custody": custody,
+                "policy_id": policy_id,
+                "state": { "paused": w["config"]["paused"], "closed": w["config"]["closed"],
+                    "version": w["config"]["version"] },
+                "balance": view["balance"],
+                "agent_public_key": agent_pk.to_hex(),
+                "agent_key": name,
+                "share": { "needed": share_missing, "step": import },
+                "commands": commands,
+            });
+            print(j, &v, || {
+                let mut s = format!(
+                    "Wallet {wallet} (Custody {}) on {}\nThe host at {} reports server key {server_key}.\nThe owner's console shows the same key under Agent access; if the two differ, stop.\n",
+                    custody.to_uppercase(),
+                    info["network"]["label"].as_str().unwrap_or_default(),
+                    host.base
+                );
+                if wallet_server != server_key {
+                    s += &format!(
+                        "STOP: the wallet names server key {wallet_server}, not the key this host reports.\n"
+                    );
+                }
+                s += &format!(
+                    "Policy {policy_id}, version {}, {}.\n",
+                    w["config"]["version"],
+                    if w["config"]["closed"] == json!(true) {
+                        "closed"
+                    } else if w["config"]["paused"] == json!(true) {
+                        "paused"
+                    } else {
+                        "active"
+                    }
+                );
+                if let Some(b) = view["balance"].as_str() {
+                    s += &format!("Balance {b} ZEC.\n");
+                }
+                match &name {
+                    Some(n) => s += &format!("Your key {n} is the wallet's agent.\n"),
+                    None => {
+                        s += &format!(
+                            "This key store ({}) holds no key {}: run with the store of `azc agent setup`.\n",
+                            keys.dir.display(),
+                            agent_pk.to_hex()
+                        )
+                    }
+                }
+                if let Some(step) = &import {
+                    s += &format!(
+                        "First take your share of this Custody Z wallet from the owner (two files), then run:\n  {step}\n"
+                    );
+                }
+                s += "Pay with:";
+                for c in &commands {
+                    s += &format!("\n  {c}");
+                }
+                s
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Builds a payment out of the wallet and signs it with one key only, in both branches. The node
 /// runs the script and must refuse both.
 fn forge(
@@ -860,4 +1113,52 @@ fn forge(
         bail!("the node accepted a one-key spend");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agent_commands_name_the_wallet_and_the_policys_command() {
+        let flags = " --host http://127.0.0.1:8401";
+        let c = pay_commands("reports", "agent", "t2W", flags);
+        assert_eq!(
+            c,
+            vec![
+                "azc call <seller-url>/reports/<topic> --agent agent --wallet t2W --host http://127.0.0.1:8401 --max-price <ZEC>"
+            ]
+        );
+        assert!(pay_commands("swaps", "agent", "t2W", flags)[0].starts_with(
+            "azc swap --agent agent --wallet t2W --host http://127.0.0.1:8401 --amount <ZEC>"
+        ));
+        assert!(
+            pay_commands("invoices", "a", "w", "")[0]
+                .starts_with("azc pay --agent a --wallet w --to ")
+        );
+    }
+
+    #[test]
+    fn agent_key_names_are_never_paths() {
+        assert!(store_key_name("agent").is_ok() && store_key_name("agent_2").is_ok());
+        for bad in ["", "../agent", "a/b", "a.key", "C:\\keys\\a"] {
+            assert!(store_key_name(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_agent_commands_parse() {
+        use clap::Parser;
+        let c = Cli::try_parse_from(["azc", "agent", "setup", "--host", "http://h:1"]).unwrap();
+        assert!(
+            matches!(c.cmd, Cmd::Agent { cmd: AgentCmd::Setup { ref name } } if name == "agent")
+        );
+        let c = Cli::try_parse_from(["azc", "--json", "agent", "help", "t2W", "--agent", "a2"])
+            .unwrap();
+        assert!(c.json);
+        assert!(matches!(
+            c.cmd,
+            Cmd::Agent { cmd: AgentCmd::Help { ref wallet, agent: Some(ref a) } } if wallet == "t2W" && a == "a2"
+        ));
+    }
 }

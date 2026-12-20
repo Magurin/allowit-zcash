@@ -10,8 +10,15 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use allowit_zcash::{chain::ZebraRpc, keys::KeyPair, owner::Take, units};
-use allowit_zcash_shielded::profile::Profile;
+use allowit_zcash::{
+    address::TAddress,
+    chain::{Chain, ZebraRpc},
+    keys::{KeyPair, PubKey},
+    network::{self, Network},
+    owner::Take,
+    units,
+};
+use allowit_zcash_shielded::profile::{self as zprofile, Custody, Profile};
 use anyhow::{Context, Result, anyhow};
 use axum::{
     Json, Router,
@@ -26,8 +33,10 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 
 use crate::{
-    HostClient, HostRefusal, Keystore, answer, change_config, network_of, owner_session, p2pkh,
-    profile_of, sweep, withdraw,
+    AgentShareTo, ChosenPolicy, HostClient, HostRefusal, Keystore, PolicyChanged, answer,
+    change_config, create_wallet_with_params, create_z_wallet_with_params, fund, fund_shielded,
+    is_refusal, network_of, owner_session, p2pkh, profile_of, sweep, wallet_address, withdraw,
+    zip321,
 };
 
 const PAGE: &str = include_str!("../console/index.html");
@@ -102,6 +111,9 @@ fn classify(e: anyhow::Error) -> ConsoleError {
     }
     if let Some(r) = e.downcast_ref::<HostRefusal>() {
         return ConsoleError::new(r.status, &r.code, r.message.clone());
+    }
+    if let Some(p) = e.downcast_ref::<PolicyChanged>() {
+        return ConsoleError::new(409, "policy_changed", p.to_string());
     }
     if let Some(z) = e.downcast_ref::<allowit_zcash::Error>() {
         let status = if matches!(z, allowit_zcash::Error::Rpc(_)) {
@@ -362,6 +374,13 @@ fn router(app: Shared) -> Router {
         .route("/fonts/{name}", get(font))
         .route("/api/{*path}", get(proxy))
         .route("/owner", get(owner_info))
+        .route("/owner/setup", get(setup))
+        .route("/owner/agents", post(new_agent))
+        .route("/owner/wallets", post(new_wallet))
+        .route("/owner/wallets/{addr}/funding", get(funding))
+        .route("/owner/wallets/{addr}/faucet", post(faucet))
+        .route("/owner/wallets/{addr}/agent", get(agent_access))
+        .route("/owner/wallets/{addr}/profile", get(download_profile))
         .route("/owner/wallets/{addr}/params", post(set_params))
         .route("/owner/wallets/{addr}/pause", post(pause))
         .route("/owner/wallets/{addr}/resume", post(resume))
@@ -535,8 +554,15 @@ async fn withdraw_funds(
     let v = owner_action(&app, move |app| {
         // Custody T: the owner branch of the script. Custody Z: the whole Orchard key derived
         // from the root key, a scan with the viewing key and a spend signed by the owner alone.
-        let net = network_of(&owned_profile(app, &addr)?)?;
-        let to = non_empty(to).unwrap_or_else(|| p2pkh(net, &app.owner.public()));
+        let p = owned_profile(app, &addr)?;
+        let net = network_of(&p)?;
+        let to = match non_empty(to) {
+            Some(to) => {
+                check_destination(net, p.custody(), &to)?;
+                to
+            }
+            None => p2pkh(net, &app.owner.public()),
+        };
         let take = match non_empty(amount_zec) {
             Some(a) => Take::Amount(units::parse_zec(&a)?),
             None => Take::All,
@@ -552,25 +578,42 @@ async fn withdraw_funds(
     Ok(Json(v))
 }
 
-/// Pauses, sweeps everything to the owner's address and closes, as `azc wallet close` does.
+#[derive(Deserialize)]
+struct CloseBody {
+    #[serde(default)]
+    to: Option<String>,
+}
+
+/// Pauses, sweeps everything to `to` (default: the owner's address) and closes, as
+/// `azc wallet close` does. `to` is checked against the wallet's network before anything changes.
 async fn close(
     State(app): State<Shared>,
     Path(addr): Path<String>,
+    b: Bytes,
 ) -> Result<Json<Value>, ConsoleError> {
     check_wallet(&addr)?;
+    let CloseBody { to } = body(&b)?;
     let v = owner_action(&app, move |app| {
+        let p = owned_profile(app, &addr)?;
+        let net = network_of(&p)?;
+        let to = match non_empty(to) {
+            Some(to) => {
+                // Before the pause: an address the sweep cannot pay changes nothing.
+                check_destination(net, p.custody(), &to)?;
+                to
+            }
+            None => p2pkh(net, &app.owner.public()),
+        };
         let w = owned_view(app, &addr)?;
         if w["config"]["closed"] == json!(true) {
             return Err(refuse(409, "wallet_closed", "the wallet is closed already"));
         }
-        let net = app.host.network()?;
         if w["config"]["paused"] != json!(true) {
             change_config(&app.host, &app.keys, &app.owner, &addr, |a| {
                 a.paused = true;
                 Ok(())
             })?;
         }
-        let to = p2pkh(net, &app.owner.public());
         let chain = ZebraRpc::new(app.rpc.clone());
         let swept = match sweep(&app.host, &app.keys, &chain, &app.owner, &addr, &to)? {
             Some(tx) => json!({ "txid": tx.txid, "to": to, "amount_zat": tx.amount, "fee_zat": tx.fee }),
@@ -600,6 +643,625 @@ async fn answer_question(State(app): State<Shared>, b: Bytes) -> Result<Json<Val
     })
     .await?;
     Ok(Json(v))
+}
+
+// ----- setup: a new wallet, its funding and its agent -----
+
+/// How many indices the console tries when it picks the first free one.
+const INDEX_SEARCH: u32 = 64;
+
+/// The key the console never lists as an agent and never creates for one.
+const FAUCET_NAME: &str = "faucet";
+
+/// A name for a new agent key: `[a-z0-9-]{1,32}`, not the faucet's.
+fn check_new_name(name: &str) -> Result<(), ConsoleError> {
+    if name.is_empty()
+        || name.len() > 32
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return Err(ConsoleError::new(
+            400,
+            "bad_name",
+            "a key name is 1 to 32 characters of a-z, 0-9 and '-'",
+        ));
+    }
+    if name == FAUCET_NAME {
+        return Err(ConsoleError::new(
+            400,
+            "bad_name",
+            "the name faucet is kept for the faucet's key",
+        ));
+    }
+    Ok(())
+}
+
+/// The name of a key already in the store, as the key store writes them: letters, digits, '-'
+/// and '_', at most 64.
+fn key_name_ok(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// A key of the store by name, read from `<keys>/<name>.key` only (never a path).
+fn load_named(keys: &Keystore, name: &str) -> Result<Option<KeyPair>> {
+    if !key_name_ok(name) {
+        return Ok(None);
+    }
+    let path = keys.dir.join(format!("{name}.key"));
+    match std::fs::read_to_string(&path) {
+        Ok(hex) => Ok(Some(KeyPair::from_secret_hex(hex.trim())?)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(anyhow!("{}: {e}", path.display())),
+    }
+}
+
+/// Every key of the store, by name, with its public key; unreadable files are left out.
+fn local_keys(keys: &Keystore) -> Vec<(String, PubKey)> {
+    let Ok(dir) = std::fs::read_dir(&keys.dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, PubKey)> = dir
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_str()?.strip_suffix(".key")?.to_string();
+            let key = load_named(keys, &name).ok()??;
+            Some((name, key.public()))
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// The faucet key for `net`: the store's `faucet` key, else on Regtest the local faucet beside
+/// the store (`localnet/data/faucet.key` for the store `localnet/data/keys`).
+fn faucet_key(keys: &Keystore, net: &Network) -> Option<KeyPair> {
+    if let Ok(Some(k)) = load_named(keys, FAUCET_NAME) {
+        return Some(k);
+    }
+    if !net.mines {
+        return None;
+    }
+    let path = keys.dir.parent()?.join("faucet.key");
+    let hex = std::fs::read_to_string(path).ok()?;
+    KeyPair::from_secret_hex(hex.trim()).ok()
+}
+
+/// The keys of the store that may be agents: all but the owner's and the faucet's.
+fn local_agents(keys: &Keystore, owner: &PubKey, faucet: Option<&PubKey>) -> Vec<(String, PubKey)> {
+    local_keys(keys)
+        .into_iter()
+        .filter(|(n, k)| n != FAUCET_NAME && k != owner && Some(k) != faucet)
+        .collect()
+}
+
+/// Which custodies a new wallet may take: the ones the host lists, and Custody Z only where the
+/// network takes it.
+fn custody_choices(net: &Network, listed: &[String]) -> Value {
+    let has = |c: &str| listed.iter().any(|l| l == c);
+    let t = if has("t") {
+        json!({ "id": "t", "available": true, "reason": null })
+    } else {
+        json!({ "id": "t", "available": false, "reason": "the host does not serve Custody T wallets" })
+    };
+    let z = if !has("z") {
+        json!({ "id": "z", "available": false, "reason": "the host does not serve Custody Z wallets" })
+    } else if let Err(e) = zprofile::network_type(net) {
+        json!({ "id": "z", "available": false, "reason": e.to_string() })
+    } else {
+        json!({ "id": "z", "available": true, "reason": null })
+    };
+    json!([t, z])
+}
+
+fn listed_custodies(info: &Value) -> Vec<String> {
+    info["custodies"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| c.as_str().map(str::to_string))
+        .collect()
+}
+
+fn info_network(info: &Value) -> Result<&'static Network> {
+    let id = info["network"]["id"]
+        .as_str()
+        .context("no network in /info")?;
+    network::by_id(id).ok_or_else(|| anyhow!("unknown network {id}"))
+}
+
+/// The line the owner gives an agent before a wallet exists.
+pub fn agent_setup_line(host_url: &str) -> String {
+    format!(
+        "Make your key for my Allowit wallet on Zcash and tell me its public key. Run: azc agent setup --host {host_url}"
+    )
+}
+
+/// The line the owner gives the agent of a wallet.
+pub fn agent_prompt_line(wallet: &str, host_url: &str) -> String {
+    format!("Pay within my Allowit wallet on Zcash. Run: azc agent help {wallet} --host {host_url}")
+}
+
+async fn setup(State(app): State<Shared>) -> Result<Json<Value>, ConsoleError> {
+    let v = blocking(move || {
+        let info = app.host.info()?;
+        let net = info_network(&info)?;
+        let faucet = faucet_key(&app.keys, net);
+        let agents: Vec<Value> = local_agents(
+            &app.keys,
+            &app.owner.public(),
+            faucet.as_ref().map(|f| f.public()).as_ref(),
+        )
+        .into_iter()
+        .map(|(name, k)| json!({ "name": name, "public_key": k.to_hex() }))
+        .collect();
+        Ok(json!({
+            "network": { "id": net.id, "alias": net.alias, "label": net.label },
+            "host_url": app.host.base,
+            "custodies": custody_choices(net, &listed_custodies(&info)),
+            "agents": agents,
+            "faucet": { "available": faucet.is_some() },
+            "agent_setup_line": agent_setup_line(&app.host.base),
+        }))
+    })
+    .await?;
+    Ok(Json(v))
+}
+
+#[derive(Deserialize)]
+struct NewAgentBody {
+    name: String,
+}
+
+async fn new_agent(State(app): State<Shared>, b: Bytes) -> Result<Json<Value>, ConsoleError> {
+    let NewAgentBody { name } = body(&b)?;
+    check_new_name(&name)?;
+    let v = owner_action(&app, move |app| {
+        if app.keys.dir.join(format!("{name}.key")).exists() {
+            return Err(refuse(
+                409,
+                "key_exists",
+                format!("the key store has a key {name} already"),
+            ));
+        }
+        let k = app.keys.create(&name)?;
+        Ok(json!({ "name": name, "public_key": k.public().to_hex() }))
+    })
+    .await?;
+    Ok(Json(v))
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum CustodyBody {
+    T,
+    Z,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AgentBody {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    public_key: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewWalletBody {
+    policy_id: String,
+    /// The SHA-256 of the policy source the owner reviewed; the console signs only that source.
+    source_hash: String,
+    params: Map<String, Value>,
+    custody: CustodyBody,
+    agent: AgentBody,
+    #[serde(default)]
+    index: Option<u32>,
+}
+
+/// The agent of a new wallet: its public key and its name when its key is in the local store.
+/// A pasted key is a compressed secp256k1 public key in hex; the owner's own key is refused.
+fn resolve_agent(
+    keys: &Keystore,
+    owner: &PubKey,
+    a: &AgentBody,
+) -> Result<(PubKey, Option<String>), ConsoleError> {
+    let bad = |m: &str| ConsoleError::new(400, "bad_agent", m);
+    let (key, name) = match (a.name.as_deref(), a.public_key.as_deref()) {
+        (Some(name), None) => {
+            if name == FAUCET_NAME || !key_name_ok(name) {
+                return Err(bad("not the name of an agent key in the key store"));
+            }
+            let k = load_named(keys, name)
+                .map_err(|e| ConsoleError::new(500, "console_error", format!("{e:#}")))?
+                .ok_or_else(|| bad("the key store has no key of that name"))?;
+            (k.public(), Some(name.to_string()))
+        }
+        (None, Some(pk)) => {
+            let pk = pk.trim();
+            if pk.len() != 66 || !pk.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(bad(
+                    "an agent public key is 66 hex digits (a compressed secp256k1 key)",
+                ));
+            }
+            let k = PubKey::from_hex(pk).map_err(|_| bad("not a secp256k1 public key"))?;
+            // The same key in the local store is the local agent.
+            let name = local_keys(keys)
+                .into_iter()
+                .find(|(n, l)| l == &k && n != FAUCET_NAME)
+                .map(|(n, _)| n);
+            (k, name)
+        }
+        _ => return Err(bad("give the agent as {\"name\"} or {\"public_key\"}")),
+    };
+    if &key == owner {
+        return Err(ConsoleError::new(
+            400,
+            "agent_is_owner",
+            "the agent's key must not be the owner's key",
+        ));
+    }
+    Ok((key, name))
+}
+
+/// Whether the host's answer about a wallet leaves its address free: only its 404
+/// `unknown_wallet`. Any other answer, an error of the connection included, stops the search.
+fn slot_free(lookup: Result<Value>) -> Result<bool> {
+    match lookup {
+        Ok(_) => Ok(false),
+        Err(e) if is_refusal(&e, 404, "unknown_wallet") => Ok(true),
+        Err(e) => {
+            Err(e.context("cannot tell whether the host serves the wallet; nothing was created"))
+        }
+    }
+}
+
+/// The first index below `cap` that `free` accepts.
+fn first_free_index(cap: u32, mut free: impl FnMut(u32) -> Result<bool>) -> Result<u32> {
+    for i in 0..cap {
+        if free(i)? {
+            return Ok(i);
+        }
+    }
+    Err(refuse(
+        409,
+        "no_free_index",
+        format!("the first {cap} indices for this agent are taken; give an index"),
+    ))
+}
+
+async fn new_wallet(State(app): State<Shared>, b: Bytes) -> Result<Json<Value>, ConsoleError> {
+    let NewWalletBody {
+        policy_id,
+        source_hash,
+        params,
+        custody,
+        agent,
+        index,
+    } = body(&b)?;
+    let v = owner_action(&app, move |app| {
+        let owner = app.owner.public();
+        let (agent_key, agent_name) = resolve_agent(&app.keys, &owner, &agent)?;
+        let info = app.host.info()?;
+        let net = info_network(&info)?;
+        let server = PubKey::from_hex(info["server_key"].as_str().context("no server key")?)?;
+        if agent_key == server {
+            return Err(refuse(
+                400,
+                "bad_agent",
+                "the agent's key is the host's server key",
+            ));
+        }
+        let Some(policy) = info["policies"]
+            .as_array()
+            .and_then(|l| l.iter().find(|p| p["id"] == policy_id.as_str()))
+        else {
+            return Err(refuse(
+                400,
+                "unknown_policy",
+                format!("the host has no policy {policy_id}"),
+            ));
+        };
+        // Checked here before the index search, and again where the approval is signed.
+        let current = policy["hash"].as_str().unwrap_or_default();
+        if !current.eq_ignore_ascii_case(source_hash.trim()) {
+            return Err(PolicyChanged {
+                policy_id: policy_id.clone(),
+                reviewed: source_hash.clone(),
+                current: current.to_string(),
+            }
+            .into());
+        }
+        let chosen = ChosenPolicy {
+            id: policy_id,
+            source_hash,
+            params,
+        };
+        let kind = match custody {
+            CustodyBody::T => Custody::T,
+            CustodyBody::Z => Custody::Z,
+        };
+        let choice = custody_choices(net, &listed_custodies(&info));
+        let choice = &choice[if kind == Custody::T { 0 } else { 1 }];
+        if choice["available"] != json!(true) {
+            return Err(refuse(
+                409,
+                "custody_unavailable",
+                choice["reason"].as_str().unwrap_or_default().to_string(),
+            ));
+        }
+        let address_at = |i: u32| wallet_address(net, &app.owner, agent_key, server, i, kind);
+        let index = match index {
+            Some(i) => i,
+            None => first_free_index(INDEX_SEARCH, |i| {
+                let addr = address_at(i)?;
+                if !slot_free(app.host.wallet(&addr))? {
+                    return Ok(false);
+                }
+                // A Custody Z slot with a share or profile in the store is never reused.
+                Ok(kind == Custody::T
+                    || !(zprofile::share_path(&app.keys.dir, &addr).exists()
+                        || app.keys.profile_path(&addr).exists()))
+            })?,
+        };
+        let (address, version, share_file) = match kind {
+            Custody::T => {
+                let (p, v) = create_wallet_with_params(
+                    &app.host, &app.keys, &app.owner, agent_key, chosen, index,
+                )?;
+                (p.address, v["config"]["version"].clone(), None)
+            }
+            Custody::Z => {
+                let share_to = if agent_name.is_some() {
+                    AgentShareTo::Keystore
+                } else {
+                    let dir = app.keys.dir.join("handover");
+                    std::fs::create_dir_all(&dir)?;
+                    AgentShareTo::File(dir.join(format!("{}.share", address_at(index)?)))
+                };
+                let chain = ZebraRpc::new(app.rpc.clone());
+                let (p, v, path) = create_z_wallet_with_params(
+                    &app.host, &app.keys, &chain, &app.owner, agent_key, chosen, index, &share_to,
+                )?;
+                let file =
+                    matches!(share_to, AgentShareTo::File(_)).then(|| path.display().to_string());
+                (p.address, v["config"]["version"].clone(), file)
+            }
+        };
+        Ok(json!({
+            "address": address,
+            "custody": if kind == Custody::T { "t" } else { "z" },
+            "version": version,
+            "agent_public_key": agent_key.to_hex(),
+            "share_file": share_file,
+        }))
+    })
+    .await?;
+    Ok(Json(v))
+}
+
+/// `amount_zec=<decimal>` or nothing; an empty or zero amount is none.
+fn funding_amount(query: Option<&str>) -> Result<Option<u64>, ConsoleError> {
+    let mut amount = None;
+    for kv in query
+        .unwrap_or_default()
+        .split('&')
+        .filter(|kv| !kv.is_empty())
+    {
+        match kv.split_once('=') {
+            Some(("amount_zec", "")) => {}
+            Some(("amount_zec", v)) => {
+                let zat = units::parse_zec(v).map_err(|e| {
+                    ConsoleError::new(400, "invalid_amount", format!("amount_zec: {e}"))
+                })?;
+                amount = (zat > 0).then_some(zat);
+            }
+            _ => {
+                return Err(ConsoleError::new(
+                    400,
+                    "bad_query",
+                    "the funding view takes amount_zec only",
+                ));
+            }
+        }
+    }
+    Ok(amount)
+}
+
+/// The funding view of a wallet: its address, a ZIP 321 request and its QR matrix.
+fn funding_view(address: &str, net: &Network, amount: Option<u64>) -> Result<Value> {
+    let uri = zip321::payment_uri(address, amount, None)?;
+    let qr = zip321::qr(&uri)?;
+    let note = if net.mines {
+        Some(format!(
+            "{} is a local chain: no outside wallet pays it. Pay from the local faucet.",
+            net.label
+        ))
+    } else {
+        None
+    };
+    Ok(json!({
+        "address": address,
+        "amount_zec": amount.map(units::format_zec),
+        "uri": uri,
+        "qr": qr,
+        "outside_wallet": !net.mines,
+        "note": note,
+    }))
+}
+
+async fn funding(
+    State(app): State<Shared>,
+    Path(addr): Path<String>,
+    uri: Uri,
+) -> Result<Json<Value>, ConsoleError> {
+    check_wallet(&addr)?;
+    let amount = funding_amount(uri.query())?;
+    let v = blocking(move || {
+        let p = owned_profile(&app, &addr)?;
+        funding_view(p.address(), network_of(&p)?, amount)
+    })
+    .await?;
+    Ok(Json(v))
+}
+
+#[derive(Deserialize)]
+struct FaucetBody {
+    amount_zec: String,
+}
+
+/// Pays the wallet from the faucet key: on Regtest from the local faucet, mined at once (the
+/// shielding step for a Custody Z wallet, as `azc keys fund` runs it); on the testnet from the
+/// store's faucet key, mined by the network.
+async fn faucet(
+    State(app): State<Shared>,
+    Path(addr): Path<String>,
+    b: Bytes,
+) -> Result<Json<Value>, ConsoleError> {
+    check_wallet(&addr)?;
+    let FaucetBody { amount_zec } = body(&b)?;
+    let zat = units::parse_zec(&amount_zec)
+        .map_err(|e| ConsoleError::new(400, "invalid_amount", e.to_string()))?;
+    if zat == 0 {
+        return Err(ConsoleError::new(
+            400,
+            "invalid_amount",
+            "an amount above zero",
+        ));
+    }
+    let v = owner_action(&app, move |app| {
+        let p = owned_profile(app, &addr)?;
+        let net = network_of(&p)?;
+        let Some(f) = faucet_key(&app.keys, net) else {
+            return Err(refuse(
+                409,
+                "no_faucet",
+                format!("the key store has no faucet key for {}", net.label),
+            ));
+        };
+        let chain = ZebraRpc::new(app.rpc.clone());
+        let txid = if !net.mines {
+            chain.check_network(net)?;
+            fund(&chain, net, &f, &addr, zat)?
+        } else if p.custody() == Custody::Z {
+            let funding = fund_shielded(&chain, net, &f, &addr, zat)?;
+            chain.generate(1)?;
+            funding.txid
+        } else {
+            let txid = fund(&chain, net, &f, &addr, zat)?;
+            chain.generate(1)?;
+            txid
+        };
+        Ok(json!({ "txid": txid, "amount_zec": units::format_zec(zat) }))
+    })
+    .await?;
+    Ok(Json(v))
+}
+
+/// Where the console writes the share of a Custody Z agent whose key is not local.
+fn handover_path(keys: &Keystore, wallet: &str) -> std::path::PathBuf {
+    keys.dir.join("handover").join(format!("{wallet}.share"))
+}
+
+/// The agent access of a wallet: the agent's public key, the line to give it, the server key
+/// the owner pinned and, for Custody Z, where the share to hand over is.
+fn agent_view(keys: &Keystore, owner: &PubKey, p: &Profile, host_url: &str) -> Value {
+    let agent = p.agent();
+    let local_name = local_keys(keys)
+        .into_iter()
+        .find(|(n, k)| k == &agent && k != owner && n != FAUCET_NAME)
+        .map(|(n, _)| n);
+    let share = if p.custody() == Custody::Z {
+        let file = handover_path(keys, p.address());
+        json!({
+            "needed": local_name.is_none(),
+            "file": file.is_file().then(|| file.display().to_string()),
+        })
+    } else {
+        json!({ "needed": false, "file": null })
+    };
+    json!({
+        "public_key": agent.to_hex(),
+        "local_name": local_name,
+        "server_key": p.server().to_hex(),
+        "host_url": host_url,
+        "prompt_line": agent_prompt_line(p.address(), host_url),
+        "share": share,
+    })
+}
+
+async fn agent_access(
+    State(app): State<Shared>,
+    Path(addr): Path<String>,
+) -> Result<Json<Value>, ConsoleError> {
+    check_wallet(&addr)?;
+    let v = blocking(move || {
+        let p = owned_profile(&app, &addr)?;
+        Ok(agent_view(
+            &app.keys,
+            &app.owner.public(),
+            &p,
+            &app.host.base,
+        ))
+    })
+    .await?;
+    Ok(Json(v))
+}
+
+/// The wallet's profile as a file for the agent: its public keys, the address and, for Custody Z,
+/// the wallet's full viewing key, which the agent needs at `azc keys import-share`. That key shows
+/// every payment of the wallet, so a Custody Z profile is not public: it goes to the agent with
+/// the share over a private channel. No spending key and no share.
+async fn download_profile(
+    State(app): State<Shared>,
+    Path(addr): Path<String>,
+) -> Result<Response, ConsoleError> {
+    check_wallet(&addr)?;
+    let p = blocking(move || owned_profile(&app, &addr)).await?;
+    let bytes = serde_json::to_vec_pretty(&p)
+        .map_err(|e| ConsoleError::new(500, "console_error", e.to_string()))?;
+    let disposition = format!("attachment; filename=\"{}.json\"", p.address());
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/json".to_string()),
+            (header::CONTENT_DISPOSITION, disposition),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+/// An address a withdrawal or the sweep of a wallet of `custody` can pay on `net`: a transparent
+/// address of the network for both custodies; an Orchard-only unified address for Custody Z only
+/// (the owner branch of a Custody T wallet pays transparent addresses only).
+fn check_destination(net: &Network, custody: Custody, to: &str) -> Result<()> {
+    let plain = !to.is_empty() && to.len() <= 256 && to.chars().all(|c| c.is_ascii_alphanumeric());
+    if plain && TAddress::decode(to, net).is_ok() {
+        return Ok(());
+    }
+    if plain && zprofile::decode_orchard_ua(net, to).is_ok() {
+        if custody == Custody::Z {
+            return Ok(());
+        }
+        return Err(refuse(
+            400,
+            "bad_address",
+            format!(
+                "{to} is a unified address: a Custody T wallet pays transparent addresses of {} only",
+                net.label
+            ),
+        ));
+    }
+    Err(refuse(
+        400,
+        "bad_address",
+        format!("{to} is not an address of {}", net.label),
+    ))
 }
 
 /// Serves the console on `listen`, a loopback address, until Ctrl+C.
@@ -1013,5 +1675,736 @@ mod tests {
         );
         let text = v.to_string();
         assert!(!text.contains(&owner.secret_hex()));
+    }
+
+    fn temp_store(tag: &str) -> Keystore {
+        // A store one level down, so that no `faucet.key` sits beside it.
+        Keystore::new(
+            std::env::temp_dir()
+                .join(format!("azc-console-{tag}-{}", crate::new_request_id()))
+                .join("keys"),
+        )
+    }
+
+    fn test_app_in(keys: Keystore) -> (Shared, KeyPair) {
+        let owner = KeyPair::generate();
+        let app = Arc::new(App {
+            host: HostClient::new("http://127.0.0.1:9"),
+            keys,
+            rpc: "http://127.0.0.1:9".into(),
+            owner: owner.clone(),
+            guard: guard_v4(),
+            owner_lock: Mutex::new(()),
+            session: Mutex::new(None),
+        });
+        (app, owner)
+    }
+
+    fn post_json(uri: &str, body: &str) -> axum::http::Request<Body> {
+        req("POST", uri)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    }
+
+    fn get(uri: &str) -> axum::http::Request<Body> {
+        req("GET", uri).body(Body::empty()).unwrap()
+    }
+
+    #[test]
+    fn new_key_names_are_short_and_plain() {
+        for ok in ["agent", "agent-2", "a", &"a".repeat(32), "0-9"] {
+            assert!(check_new_name(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "",
+            "Agent",
+            "agent_2",
+            "a b",
+            "../x",
+            "a/b",
+            "a.key",
+            "faucet",
+            &"a".repeat(33),
+            "é",
+        ] {
+            let e = check_new_name(bad).unwrap_err();
+            assert_eq!((e.status, e.code.as_str()), (400, "bad_name"), "{bad}");
+        }
+        assert!(key_name_ok("agent_2") && key_name_ok("Owner"));
+        assert!(!key_name_ok("../owner") && !key_name_ok("a.b") && !key_name_ok(""));
+    }
+
+    #[test]
+    fn the_first_free_index_follows_the_hosts_404_only() {
+        let refusal = |status: u16, code: &str| -> Result<Value> {
+            Err(HostRefusal {
+                status,
+                code: code.into(),
+                message: String::new(),
+            }
+            .into())
+        };
+        assert!(!slot_free(Ok(json!({}))).unwrap());
+        assert!(slot_free(refusal(404, "unknown_wallet")).unwrap());
+        for other in [
+            refusal(404, "not_found"),
+            refusal(503, "chain_unavailable"),
+            Err(anyhow!("connection refused")),
+        ] {
+            assert!(slot_free(other).is_err());
+        }
+        // The host serves 0 and 1: 2 is the first free index.
+        let mut asked = Vec::new();
+        let i = first_free_index(64, |i| {
+            asked.push(i);
+            slot_free(if i < 2 {
+                Ok(json!({}))
+            } else {
+                refusal(404, "unknown_wallet")
+            })
+        })
+        .unwrap();
+        assert_eq!((i, asked), (2, vec![0, 1, 2]));
+        // An answer that is not a 404 stops the search, keeping the host's refusal.
+        let e = first_free_index(64, |i| {
+            slot_free(if i == 0 {
+                Ok(json!({}))
+            } else {
+                refusal(503, "chain_unavailable")
+            })
+        })
+        .unwrap_err();
+        assert_eq!(classify(e).code, "chain_unavailable");
+        // The search is capped.
+        let mut n = 0;
+        let e = first_free_index(5, |_| {
+            n += 1;
+            Ok(false)
+        })
+        .unwrap_err();
+        assert_eq!((n, classify(e).code.as_str()), (5, "no_free_index"));
+    }
+
+    #[test]
+    fn custody_z_needs_the_host_and_a_network_that_takes_it() {
+        let both = vec!["t".to_string(), "z".to_string()];
+        let c = custody_choices(&network::REGTEST, &both);
+        assert_eq!(
+            c[0],
+            json!({ "id": "t", "available": true, "reason": null })
+        );
+        assert_eq!(
+            c[1],
+            json!({ "id": "z", "available": true, "reason": null })
+        );
+        let c = custody_choices(&network::TESTNET, &both);
+        assert_eq!(c[0]["available"], true);
+        assert_eq!(c[1]["available"], false);
+        assert!(c[1]["reason"].as_str().unwrap().contains("NU6.3"));
+        let c = custody_choices(&network::REGTEST, &["t".to_string()]);
+        assert_eq!(c[1]["available"], false);
+        assert!(c[1]["reason"].as_str().unwrap().contains("does not serve"));
+    }
+
+    #[test]
+    fn the_agent_is_a_local_key_or_a_pasted_public_key_never_the_owners() {
+        let keys = temp_store("agent");
+        let owner = keys.create("owner").unwrap();
+        let agent = keys.create("agent").unwrap();
+        let o = owner.public();
+        let by_name = |n: &str| AgentBody {
+            name: Some(n.into()),
+            public_key: None,
+        };
+        let by_key = |k: &str| AgentBody {
+            name: None,
+            public_key: Some(k.into()),
+        };
+        assert_eq!(
+            resolve_agent(&keys, &o, &by_name("agent")).unwrap(),
+            (agent.public(), Some("agent".into()))
+        );
+        // A pasted key that is in the store is the local agent; another one is not local.
+        assert_eq!(
+            resolve_agent(&keys, &o, &by_key(&agent.public().to_hex())).unwrap(),
+            (agent.public(), Some("agent".into()))
+        );
+        let far = KeyPair::generate().public();
+        assert_eq!(
+            resolve_agent(&keys, &o, &by_key(&format!(" {} ", far.to_hex()))).unwrap(),
+            (far, None)
+        );
+        for (body, code) in [
+            (by_name("owner"), "agent_is_owner"),
+            (by_key(&o.to_hex()), "agent_is_owner"),
+            (by_name("nobody"), "bad_agent"),
+            (by_name("../keys/agent"), "bad_agent"),
+            (by_name("faucet"), "bad_agent"),
+            (by_key("02abc"), "bad_agent"),
+            (by_key(&"zz".repeat(33)), "bad_agent"),
+            (by_key(&format!("04{}", "11".repeat(32))), "bad_agent"),
+            (AgentBody::default(), "bad_agent"),
+            (
+                AgentBody {
+                    name: Some("agent".into()),
+                    public_key: Some(far.to_hex()),
+                },
+                "bad_agent",
+            ),
+        ] {
+            let e = resolve_agent(&keys, &o, &body).unwrap_err();
+            assert_eq!(e.code, code, "{body:?}");
+        }
+        let _ = std::fs::remove_dir_all(keys.dir.parent().unwrap());
+    }
+
+    #[test]
+    fn funding_amounts_and_destinations_are_checked() {
+        assert_eq!(funding_amount(None).unwrap(), None);
+        assert_eq!(funding_amount(Some("")).unwrap(), None);
+        assert_eq!(funding_amount(Some("amount_zec=")).unwrap(), None);
+        assert_eq!(funding_amount(Some("amount_zec=0")).unwrap(), None);
+        assert_eq!(
+            funding_amount(Some("amount_zec=0.05")).unwrap(),
+            Some(5_000_000)
+        );
+        for (q, code) in [
+            ("amount_zec=0.123456789", "invalid_amount"),
+            ("amount_zec=1e3", "invalid_amount"),
+            ("amount_zec=21000001", "invalid_amount"),
+            ("amount=1", "bad_query"),
+            ("amount_zec=1&x=2", "bad_query"),
+        ] {
+            assert_eq!(funding_amount(Some(q)).unwrap_err().code, code, "{q}");
+        }
+
+        let net = &network::REGTEST;
+        let t = p2pkh(net, &KeyPair::generate().public());
+        assert!(check_destination(net, Custody::T, &t).is_ok());
+        assert!(check_destination(net, Custody::Z, &t).is_ok());
+        let (z, _, _) = allowit_zcash_shielded::profile::ZProfile::for_owner(
+            net,
+            &KeyPair::generate(),
+            KeyPair::generate().public(),
+            KeyPair::generate().public(),
+            0,
+            1,
+        )
+        .unwrap();
+        // A unified address: the sweep of Custody Z pays it, the owner branch of Custody T does not.
+        assert!(check_destination(net, Custody::Z, &z.address).is_ok());
+        let e = classify(check_destination(net, Custody::T, &z.address).unwrap_err());
+        assert_eq!((e.status, e.code.as_str()), (400, "bad_address"));
+        // A broken checksum (Regtest and the testnet share their transparent prefixes).
+        let mut broken = t.clone();
+        let last = broken.pop().unwrap();
+        broken.push(if last == 'a' { 'b' } else { 'a' });
+        for bad in ["", "x", "t1 x", broken.as_str(), "tm../x", &z.address[..20]] {
+            for custody in [Custody::T, Custody::Z] {
+                let e = classify(check_destination(net, custody, bad).unwrap_err());
+                assert_eq!((e.status, e.code.as_str()), (400, "bad_address"), "{bad}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_funding_view_carries_a_zip321_request_and_its_qr() {
+        let net = &network::REGTEST;
+        let addr = p2pkh(net, &KeyPair::generate().public());
+        let v = funding_view(&addr, net, Some(5_000_000)).unwrap();
+        assert_eq!(v["uri"], format!("zcash:{addr}?amount=0.05"));
+        assert_eq!(v["amount_zec"], "0.05");
+        assert_eq!(v["outside_wallet"], false);
+        assert!(v["note"].as_str().unwrap().contains("faucet"));
+        let size = v["qr"]["size"].as_u64().unwrap() as usize;
+        assert_eq!((size - 17) % 4, 0);
+        assert_eq!(v["qr"]["rows"].as_array().unwrap().len(), size);
+        let v = funding_view(&addr, &network::TESTNET, None).unwrap();
+        assert_eq!(v["uri"], format!("zcash:{addr}"));
+        assert_eq!(
+            (
+                v["amount_zec"].clone(),
+                v["outside_wallet"].clone(),
+                v["note"].clone()
+            ),
+            (Value::Null, json!(true), Value::Null)
+        );
+    }
+
+    #[tokio::test]
+    async fn the_new_routes_are_guarded() {
+        let (app, _) = test_app();
+        for path in [
+            "/owner/agents",
+            "/owner/wallets",
+            "/owner/wallets/t2abc/faucet",
+            "/owner/wallets/t2abc/close",
+        ] {
+            let r = req("POST", path)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::ORIGIN, "http://evil.example")
+                .body(Body::from("{}"))
+                .unwrap();
+            let (s, _, v) = send(&app, r).await;
+            assert_eq!(
+                (s, v["error"].as_str()),
+                (StatusCode::FORBIDDEN, Some("cross_origin")),
+                "{path}"
+            );
+            let r = req("POST", path)
+                .header(header::CONTENT_TYPE, "text/plain")
+                .body(Body::from("{}"))
+                .unwrap();
+            assert_eq!(
+                send(&app, r).await.0,
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "{path}"
+            );
+        }
+        for path in [
+            "/owner/wallets/t2a%2Fb/funding",
+            "/owner/wallets/t2a%2Fb/agent",
+            "/owner/wallets/t2a%2Fb/profile",
+        ] {
+            let (s, _, v) = send(&app, get(path)).await;
+            assert_eq!(
+                (s, v["error"].as_str()),
+                (StatusCode::BAD_REQUEST, Some("bad_wallet")),
+                "{path}"
+            );
+        }
+        for (path, body) in [
+            ("/owner/wallets/t2a%2Fb/faucet", r#"{"amount_zec":"1"}"#),
+            ("/owner/wallets/t2a%2Fb/close", "{}"),
+        ] {
+            let (s, _, v) = send(&app, post_json(path, body)).await;
+            assert_eq!(
+                (s, v["error"].as_str()),
+                (StatusCode::BAD_REQUEST, Some("bad_wallet")),
+                "{path}"
+            );
+        }
+        // A rebound host name is refused on the new reads as well.
+        let r = axum::http::Request::builder()
+            .uri("/owner/setup")
+            .header(header::HOST, "rebound.example:8403")
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(send(&app, r).await.0, StatusCode::FORBIDDEN);
+        // The host does not answer: the setup says so in the console's shape.
+        let (s, _, v) = send(&app, get("/owner/setup")).await;
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (StatusCode::BAD_GATEWAY, Some("host_unreachable"))
+        );
+        // Bodies are checked before anything else.
+        for (path, body, code) in [
+            ("/owner/agents", r#"{"name":"Bad Name"}"#, "bad_name"),
+            ("/owner/agents", r#"{}"#, "bad_body"),
+            ("/owner/wallets", r#"{"policy_id":"reports"}"#, "bad_body"),
+            (
+                "/owner/wallets",
+                r#"{"policy_id":"reports","source_hash":"00","params":{},"custody":"x","agent":{"name":"a"}}"#,
+                "bad_body",
+            ),
+            // The hash the owner reviewed is required, and no field outside the contract is taken.
+            (
+                "/owner/wallets",
+                r#"{"policy_id":"reports","params":{},"custody":"t","agent":{"name":"a"}}"#,
+                "bad_body",
+            ),
+            (
+                "/owner/wallets",
+                r#"{"policy_id":"reports","source_hash":"00","params":{},"custody":"t","agent":{"name":"a"},"hash":"00"}"#,
+                "bad_body",
+            ),
+            (
+                "/owner/wallets/t2abc/faucet",
+                r#"{"amount_zec":"0"}"#,
+                "invalid_amount",
+            ),
+            (
+                "/owner/wallets/t2abc/faucet",
+                r#"{"amount_zec":"x"}"#,
+                "invalid_amount",
+            ),
+        ] {
+            let (s, _, v) = send(&app, post_json(path, body)).await;
+            assert_eq!(
+                (s, v["error"].as_str()),
+                (StatusCode::BAD_REQUEST, Some(code)),
+                "{path} {body}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn agent_keys_are_made_once_and_shown_by_their_public_key() {
+        let keys = temp_store("agents");
+        let (app, owner) = test_app_in(keys.clone());
+        let (s, _, v) = send(&app, post_json("/owner/agents", r#"{"name":"agent-2"}"#)).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        let k = keys.load("agent-2").unwrap();
+        assert_eq!(
+            v,
+            json!({ "name": "agent-2", "public_key": k.public().to_hex() })
+        );
+        assert!(!v.to_string().contains(&k.secret_hex()));
+        let (s, _, v) = send(&app, post_json("/owner/agents", r#"{"name":"agent-2"}"#)).await;
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (StatusCode::CONFLICT, Some("key_exists"))
+        );
+        // The list of agents leaves out the owner's key and the faucet's.
+        std::fs::write(keys.dir.join("owner.key"), owner.secret_hex()).unwrap();
+        keys.create("faucet").unwrap();
+        let faucet = faucet_key(&keys, &network::REGTEST).map(|f| f.public());
+        let agents = local_agents(&keys, &owner.public(), faucet.as_ref());
+        assert_eq!(agents, vec![("agent-2".to_string(), k.public())]);
+        let _ = std::fs::remove_dir_all(keys.dir.parent().unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_new_wallet_refuses_the_owners_key_as_agent_before_the_host() {
+        let (app, owner) = test_app_in(temp_store("neww"));
+        let body = json!({
+            "policy_id": "reports", "source_hash": "00", "params": {}, "custody": "t",
+            "agent": { "public_key": owner.public().to_hex() },
+        });
+        let (s, _, v) = send(&app, post_json("/owner/wallets", &body.to_string())).await;
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (StatusCode::BAD_REQUEST, Some("agent_is_owner"))
+        );
+        let body = json!({
+            "policy_id": "reports", "source_hash": "00", "params": {}, "custody": "z", "agent": { "public_key": "02" },
+        });
+        let (s, _, v) = send(&app, post_json("/owner/wallets", &body.to_string())).await;
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (StatusCode::BAD_REQUEST, Some("bad_agent"))
+        );
+        // A valid agent reaches the host, which does not answer here.
+        let body = json!({
+            "policy_id": "reports", "source_hash": "00", "params": {}, "custody": "t",
+            "agent": { "public_key": KeyPair::generate().public().to_hex() },
+        });
+        let (s, _, v) = send(&app, post_json("/owner/wallets", &body.to_string())).await;
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (StatusCode::BAD_GATEWAY, Some("host_unreachable"))
+        );
+    }
+
+    /// A wallet whose profile is in the console's store: the funding, agent and profile views
+    /// need neither the host nor the node, and a wallet of another owner is refused.
+    #[tokio::test]
+    async fn wallet_views_are_the_owners_only_and_show_no_secret() {
+        let keys = temp_store("views");
+        let (app, owner) = test_app_in(keys.clone());
+        let net = &network::REGTEST;
+        let agent = keys.create("agent").unwrap();
+        let server = KeyPair::generate().public();
+        let (mine, _) =
+            allowit_zcash::wallet::WalletProfile::for_owner(net, &owner, agent.public(), server, 0)
+                .unwrap();
+        let (theirs, _) = allowit_zcash::wallet::WalletProfile::for_owner(
+            net,
+            &KeyPair::generate(),
+            agent.public(),
+            server,
+            0,
+        )
+        .unwrap();
+        keys.save_profile(&mine).unwrap();
+        keys.save_profile(&theirs).unwrap();
+
+        let a = &mine.address;
+        let (s, _, v) = send(
+            &app,
+            get(&format!("/owner/wallets/{a}/funding?amount_zec=0.05")),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(v["address"], a.as_str());
+        assert_eq!(v["uri"], format!("zcash:{a}?amount=0.05"));
+        assert_eq!(v["outside_wallet"], false);
+        let (s, _, v) = send(&app, get(&format!("/owner/wallets/{a}/funding?x=1"))).await;
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (StatusCode::BAD_REQUEST, Some("bad_query"))
+        );
+
+        let (s, _, v) = send(&app, get(&format!("/owner/wallets/{a}/agent"))).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(v["public_key"], agent.public().to_hex());
+        assert_eq!(v["local_name"], "agent");
+        assert_eq!(v["server_key"], server.to_hex());
+        assert_eq!(v["host_url"], "http://127.0.0.1:9");
+        assert_eq!(
+            v["prompt_line"],
+            format!(
+                "Pay within my Allowit wallet on Zcash. Run: azc agent help {a} --host http://127.0.0.1:9"
+            )
+        );
+        assert_eq!(v["share"], json!({ "needed": false, "file": null }));
+        assert!(!v.to_string().contains(&agent.secret_hex()));
+
+        let (s, h, v) = send(&app, get(&format!("/owner/wallets/{a}/profile"))).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(
+            h[header::CONTENT_DISPOSITION],
+            format!("attachment; filename=\"{a}.json\"").as_str()
+        );
+        assert_eq!(v["address"], a.as_str());
+        let text = v.to_string();
+        assert!(!text.contains(&owner.secret_hex()) && !text.contains(&agent.secret_hex()));
+
+        // No faucet key beside this store: refused before the node is asked.
+        let (s, _, v) = send(
+            &app,
+            post_json(
+                &format!("/owner/wallets/{a}/faucet"),
+                r#"{"amount_zec":"0.05"}"#,
+            ),
+        )
+        .await;
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (StatusCode::CONFLICT, Some("no_faucet"))
+        );
+        // A destination of another network is refused before anything is paused.
+        let mut other = p2pkh(net, &owner.public());
+        let last = other.pop().unwrap();
+        other.push(if last == 'a' { 'b' } else { 'a' });
+        let (s, _, v) = send(
+            &app,
+            post_json(
+                &format!("/owner/wallets/{a}/close"),
+                &json!({ "to": other }).to_string(),
+            ),
+        )
+        .await;
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (StatusCode::BAD_REQUEST, Some("bad_address"))
+        );
+
+        let t = &theirs.address;
+        for r in [
+            get(&format!("/owner/wallets/{t}/funding")),
+            get(&format!("/owner/wallets/{t}/agent")),
+            get(&format!("/owner/wallets/{t}/profile")),
+            post_json(
+                &format!("/owner/wallets/{t}/faucet"),
+                r#"{"amount_zec":"1"}"#,
+            ),
+            post_json(&format!("/owner/wallets/{t}/close"), "{}"),
+        ] {
+            let uri = r.uri().to_string();
+            let (s, _, v) = send(&app, r).await;
+            assert_eq!(
+                (s, v["error"].as_str()),
+                (StatusCode::FORBIDDEN, Some("not_owner")),
+                "{uri}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(keys.dir.parent().unwrap());
+    }
+
+    #[test]
+    fn a_custody_z_agent_on_another_machine_needs_the_handover_file() {
+        let keys = temp_store("handover");
+        let net = &network::REGTEST;
+        let owner = KeyPair::generate();
+        let far = KeyPair::generate().public();
+        let (z, _, _) = allowit_zcash_shielded::profile::ZProfile::for_owner(
+            net,
+            &owner,
+            far,
+            KeyPair::generate().public(),
+            0,
+            1,
+        )
+        .unwrap();
+        let p = Profile::Z(z.clone());
+        let v = agent_view(&keys, &owner.public(), &p, "http://h");
+        assert_eq!(v["share"], json!({ "needed": true, "file": null }));
+        assert_eq!(v["local_name"], Value::Null);
+        let file = handover_path(&keys, &z.address);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "share").unwrap();
+        let v = agent_view(&keys, &owner.public(), &p, "http://h");
+        assert_eq!(v["share"]["file"], file.display().to_string());
+        assert!(!v.to_string().contains("\"share\":\"share\""));
+        let _ = std::fs::remove_dir_all(keys.dir.parent().unwrap());
+    }
+
+    /// The whole Custody T setup against a host served in this process (its chain in memory):
+    /// the setup view, a new agent key, a new wallet at the first free index and its views.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_custody_t_wallet_is_created_from_the_console_against_a_real_host() {
+        use allowit_zcash_host::{
+            Engine, EngineConfig,
+            evidence::{FixedMarketplace, StubModel, StubScores},
+            store::Store,
+        };
+        let keys = temp_store("host");
+        let root = keys.dir.parent().unwrap().to_path_buf();
+        let server_pair = KeyPair::generate();
+        let server_key = server_pair.public().to_hex();
+        let engine = Engine::new(
+            EngineConfig::regtest(),
+            server_pair,
+            Arc::new(allowit_zcash::chain::MemoryChain::new(1)),
+            Store::open(&root.join("host")).unwrap(),
+            Box::new(FixedMarketplace(vec![])),
+            Box::new(StubModel(StubScores::scenario())),
+        );
+        let host_app = allowit_zcash_host::api::router(Arc::new(Mutex::new(engine)));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, host_app).await.unwrap() });
+
+        let owner = KeyPair::generate();
+        let app = Arc::new(App {
+            host: HostClient::new(&url),
+            keys: keys.clone(),
+            rpc: "http://127.0.0.1:9".into(),
+            owner: owner.clone(),
+            guard: guard_v4(),
+            owner_lock: Mutex::new(()),
+            session: Mutex::new(None),
+        });
+
+        let (s, _, setup) = send(&app, get("/owner/setup")).await;
+        assert_eq!(s, StatusCode::OK, "{setup}");
+        assert_eq!(setup["network"]["id"], network::REGTEST.id);
+        assert_eq!(setup["host_url"], url.as_str());
+        assert_eq!(setup["custodies"][0]["available"], true);
+        assert_eq!(
+            setup["custodies"][1]["available"], false,
+            "this host serves no Custody Z"
+        );
+        assert_eq!(setup["agents"], json!([]));
+        assert_eq!(setup["faucet"]["available"], false);
+        assert_eq!(setup["agent_setup_line"], agent_setup_line(&url));
+
+        let (s, _, a) = send(&app, post_json("/owner/agents", r#"{"name":"agent"}"#)).await;
+        assert_eq!(s, StatusCode::OK, "{a}");
+        let (_, _, setup) = send(&app, get("/owner/setup")).await;
+        assert_eq!(setup["agents"], json!([a.clone()]));
+
+        let info = app.host.info().unwrap();
+        let reports = info["policies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == "reports")
+            .unwrap()
+            .clone();
+        let mut params = reports["example_params"].as_object().unwrap().clone();
+        params.insert("topic".into(), json!("vault"));
+        let hash = reports["hash"].as_str().unwrap().to_string();
+        // A source the owner did not review is never signed: nothing is created.
+        let stale = json!({ "policy_id": "reports", "source_hash": "00".repeat(32),
+            "params": params, "custody": "t", "agent": { "name": "agent" } });
+        let (s, _, v) = send(&app, post_json("/owner/wallets", &stale.to_string())).await;
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (StatusCode::CONFLICT, Some("policy_changed")),
+            "{v}"
+        );
+        let body = json!({ "policy_id": "reports", "source_hash": hash, "params": params,
+            "custody": "t", "agent": { "name": "agent" } });
+        let (s, _, w0) = send(&app, post_json("/owner/wallets", &body.to_string())).await;
+        assert_eq!(s, StatusCode::OK, "{w0}");
+        assert_eq!(w0["custody"], "t");
+        assert_eq!(w0["version"], 1);
+        assert_eq!(w0["agent_public_key"], a["public_key"]);
+        assert_eq!(w0["share_file"], Value::Null);
+        let agent_pk = PubKey::from_hex(a["public_key"].as_str().unwrap()).unwrap();
+        let server = PubKey::from_hex(&server_key).unwrap();
+        let at =
+            |i| wallet_address(&network::REGTEST, &owner, agent_pk, server, i, Custody::T).unwrap();
+        assert_eq!(w0["address"], at(0));
+
+        // The same agent again: the host serves index 0, so the console takes index 1.
+        let (s, _, w1) = send(&app, post_json("/owner/wallets", &body.to_string())).await;
+        assert_eq!(s, StatusCode::OK, "{w1}");
+        assert_eq!(w1["address"], at(1));
+        // An index the host serves is refused by the host, with its status and code.
+        let mut again = body.clone();
+        again["index"] = json!(0);
+        let (s, _, v) = send(&app, post_json("/owner/wallets", &again.to_string())).await;
+        assert!(s.is_client_error(), "{s} {v}");
+        // A policy the host does not have, and Custody Z on this host.
+        let mut odd = body.clone();
+        odd["policy_id"] = json!("nope");
+        let (s, _, v) = send(&app, post_json("/owner/wallets", &odd.to_string())).await;
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (StatusCode::BAD_REQUEST, Some("unknown_policy"))
+        );
+        let mut z = body.clone();
+        z["custody"] = json!("z");
+        let (s, _, v) = send(&app, post_json("/owner/wallets", &z.to_string())).await;
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (StatusCode::CONFLICT, Some("custody_unavailable"))
+        );
+
+        // The owner's parameters are the approved ones; the views follow.
+        let addr = w0["address"].as_str().unwrap().to_string();
+        let (s, _, v) = send(&app, get(&format!("/api/wallets/{addr}"))).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(v["config"]["params"]["topic"], "vault");
+        assert_eq!(v["config"]["source_hash"], hash.as_str());
+
+        // Close of a Custody T wallet to a unified address: refused before the pause, so the
+        // wallet stays at version 1, not paused.
+        let (zp, _, _) = allowit_zcash_shielded::profile::ZProfile::for_owner(
+            &network::REGTEST,
+            &KeyPair::generate(),
+            KeyPair::generate().public(),
+            KeyPair::generate().public(),
+            0,
+            1,
+        )
+        .unwrap();
+        let (s, _, v) = send(
+            &app,
+            post_json(
+                &format!("/owner/wallets/{addr}/close"),
+                &json!({ "to": zp.address }).to_string(),
+            ),
+        )
+        .await;
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (StatusCode::BAD_REQUEST, Some("bad_address")),
+            "{v}"
+        );
+        let (_, _, v) = send(&app, get(&format!("/api/wallets/{addr}"))).await;
+        assert_eq!(
+            (
+                v["config"]["version"].clone(),
+                v["config"]["paused"].clone(),
+                v["config"]["closed"].clone()
+            ),
+            (json!(1), json!(false), json!(false)),
+            "{v}"
+        );
+        let (s, _, v) = send(&app, get(&format!("/owner/wallets/{addr}/agent"))).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(v["server_key"], server_key.as_str());
+        assert_eq!(v["local_name"], "agent");
+        let (s, _, v) = send(&app, get(&format!("/owner/wallets/{addr}/funding"))).await;
+        assert_eq!(
+            (s, v["uri"].clone()),
+            (StatusCode::OK, json!(format!("zcash:{addr}")))
+        );
+        let _ = std::fs::remove_dir_all(root);
     }
 }
