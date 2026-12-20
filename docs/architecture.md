@@ -124,7 +124,15 @@ owner's local key ([plan Z14](plan/Z14.md) §1 lists the shapes): `GET /owner/se
 local agent keys, the agent's setup line), `POST /owner/agents` (a local agent key), `POST /owner/wallets` (create
 and activate with the reviewed policy hash), `GET /owner/wallets/{addr}/funding` (a ZIP-321 URI and its QR matrix),
 `POST /owner/wallets/{addr}/faucet`, `GET /owner/wallets/{addr}/agent` (the agent's prompt line, the server key, the
-Custody Z share hand-over) and `GET /owner/wallets/{addr}/profile`. On the agent's side, `azc agent setup` makes the
+Custody Z share hand-over) and `GET /owner/wallets/{addr}/profile`. Policy drafts turn the owner's own words into a
+policy's parameters with a deterministic parser and are kept in `drafts.json` in the key store: `GET /owner/drafts`,
+`POST /owner/drafts` (`{"text"}`; text it reads nothing from makes no draft: 422 `not_understood`),
+`GET /owner/drafts/{id}`, `POST /owner/drafts/{id}/messages` (a follow-up that refines the draft; on a signed draft it
+starts from the wallet's current parameters and proposes a change the owner signs with
+`POST /owner/wallets/{addr}/params`), `POST /owner/drafts/{id}/wallet` (links the signed wallet after checking with
+the host that this owner holds it under the draft's policy; the same wallet again marks the signed revision) and
+`POST /owner/drafts/{id}/delete` (unsigned drafts only; at most 200 unsigned drafts are kept). An unreadable
+`drafts.json` is moved aside and the console starts with no drafts. On the agent's side, `azc agent setup` makes the
 key and `azc agent help <wallet>` prints the server key the host reports, the wallet's state and the commands to pay.
 
 `azc` and the console check the challenge's server key against a key pinned in the local key store, never against

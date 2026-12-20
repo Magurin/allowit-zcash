@@ -32,6 +32,7 @@ use axum::{
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 
+use crate::drafts::{self, Draft, DraftStore, draft_from_text};
 use crate::{
     AgentShareTo, ChosenPolicy, HostClient, HostRefusal, Keystore, PolicyChanged, answer,
     change_config, create_wallet_with_params, create_z_wallet_with_params, fund, fund_shielded,
@@ -275,6 +276,8 @@ struct App {
     owner_lock: Mutex<()>,
     /// The host client with the owner's session, made at the first owner-only read.
     session: Mutex<Option<HostClient>>,
+    /// The owner's policy drafts, kept in `drafts.json` in the key store.
+    drafts: Mutex<DraftStore>,
 }
 
 /// An owner-only read of the host (`/held`, `/wallets`, `/wallets/{address}`, `/requests/{id}`,
@@ -387,6 +390,11 @@ fn router(app: Shared) -> Router {
         .route("/owner/wallets/{addr}/withdraw", post(withdraw_funds))
         .route("/owner/wallets/{addr}/close", post(close))
         .route("/owner/answers", post(answer_question))
+        .route("/owner/drafts", get(list_drafts).post(new_draft))
+        .route("/owner/drafts/{id}", get(get_draft))
+        .route("/owner/drafts/{id}/messages", post(draft_message))
+        .route("/owner/drafts/{id}/wallet", post(link_draft))
+        .route("/owner/drafts/{id}/delete", post(delete_draft))
         .fallback(|| async { ConsoleError::new(404, "not_found", "no such page") })
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
@@ -1045,6 +1053,254 @@ async fn new_wallet(State(app): State<Shared>, b: Bytes) -> Result<Json<Value>, 
     Ok(Json(v))
 }
 
+// ----- policy drafts -----
+
+/// The largest body of a draft request: a message of 2,000 characters with room for escapes.
+const DRAFT_BODY_MAX: usize = 16 * 1024;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DraftTextBody {
+    text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DraftWalletBody {
+    wallet: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EmptyBody {}
+
+fn draft_body<T: DeserializeOwned>(b: &Bytes) -> Result<T, ConsoleError> {
+    if b.len() > DRAFT_BODY_MAX {
+        return Err(ConsoleError::new(
+            413,
+            "too_large",
+            format!("a draft request carries at most {DRAFT_BODY_MAX} bytes"),
+        ));
+    }
+    body(b)
+}
+
+/// The owner's words: 1 to 2,000 characters, not only spaces.
+fn draft_text(b: &Bytes) -> Result<String, ConsoleError> {
+    let DraftTextBody { text } = draft_body(b)?;
+    if text.trim().is_empty() || text.chars().count() > drafts::MAX_TEXT {
+        return Err(ConsoleError::new(
+            400,
+            "bad_text",
+            format!(
+                "say what the agent may do in 1 to {} characters",
+                drafts::MAX_TEXT
+            ),
+        ));
+    }
+    Ok(text)
+}
+
+fn no_draft() -> anyhow::Error {
+    refuse(404, "no_draft", "no draft of that id")
+}
+
+fn draft_signed() -> anyhow::Error {
+    refuse(
+        409,
+        "draft_signed",
+        "this policy is signed and stays with its wallet",
+    )
+}
+
+fn not_understood() -> anyhow::Error {
+    refuse(
+        422,
+        "not_understood",
+        "Say what your agent may pay for and how much, for example: pay research reports up to 0.002 ZEC each.",
+    )
+}
+
+/// An address a wallet of this console can have: transparent, or Orchard-only unified (Custody
+/// Z), on one of the console's networks.
+fn wallet_address_form(s: &str) -> bool {
+    check_wallet(s).is_ok()
+        && network::NETWORKS
+            .iter()
+            .any(|n| TAddress::decode(s, n).is_ok() || zprofile::decode_orchard_ua(n, s).is_ok())
+}
+
+/// Runs `f` on the draft store, off the async threads (it writes `drafts.json`).
+async fn with_drafts<T: Send + 'static>(
+    app: &Shared,
+    f: impl FnOnce(&mut DraftStore) -> Result<T> + Send + 'static,
+) -> Result<T, ConsoleError> {
+    let app = app.clone();
+    blocking(move || {
+        let mut store = app.drafts.lock().unwrap_or_else(PoisonError::into_inner);
+        f(&mut store)
+    })
+    .await
+}
+
+fn draft_json(d: Draft) -> Json<Value> {
+    Json(json!({ "draft": d }))
+}
+
+async fn list_drafts(State(app): State<Shared>) -> Result<Json<Value>, ConsoleError> {
+    let l = with_drafts(&app, |s| Ok(s.list())).await?;
+    Ok(Json(json!({ "drafts": l })))
+}
+
+async fn new_draft(State(app): State<Shared>, b: Bytes) -> Result<Json<Value>, ConsoleError> {
+    let text = draft_text(&b)?;
+    let d = with_drafts(&app, move |s| {
+        if s.unsigned_len() >= drafts::MAX_DRAFTS {
+            return Err(refuse(
+                409,
+                "too_many_drafts",
+                format!(
+                    "You have {} unsigned drafts. Delete one to start another.",
+                    drafts::MAX_DRAFTS
+                ),
+            ));
+        }
+        let d = draft_from_text(&text, None).ok_or_else(not_understood)?;
+        s.put(d.clone())?;
+        Ok(d)
+    })
+    .await?;
+    Ok(draft_json(d))
+}
+
+async fn get_draft(
+    State(app): State<Shared>,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, ConsoleError> {
+    let d = with_drafts(&app, move |s| s.get(&id).cloned().ok_or_else(no_draft)).await?;
+    Ok(draft_json(d))
+}
+
+async fn draft_message(
+    State(app): State<Shared>,
+    Path(id): Path<String>,
+    b: Bytes,
+) -> Result<Json<Value>, ConsoleError> {
+    let text = draft_text(&b)?;
+    let lookup = id.clone();
+    let prev = with_drafts(&app, move |s| s.get(&lookup).cloned().ok_or_else(no_draft)).await?;
+    // A signed policy's change starts from the rules its wallet holds now (they may have changed
+    // outside the console); the result is a proposal the owner signs on the policy's page.
+    let current = match prev.wallet.clone() {
+        Some(addr) => {
+            let w = owner_action(&app, move |app| owned_view(app, &addr)).await?;
+            match w["config"]["params"].as_object() {
+                Some(p) => Some(p.clone()),
+                None => {
+                    return Err(ConsoleError::new(
+                        502,
+                        "host_error",
+                        "the host showed no rules for this wallet",
+                    ));
+                }
+            }
+        }
+        None => None,
+    };
+    let d = with_drafts(&app, move |s| {
+        let mut prev = s.get(&id).cloned().ok_or_else(no_draft)?;
+        if let Some(p) = current {
+            prev.params = p;
+        }
+        let d = draft_from_text(&text, Some(&prev)).ok_or_else(not_understood)?;
+        s.put(d.clone())?;
+        Ok(d)
+    })
+    .await?;
+    Ok(draft_json(d))
+}
+
+async fn link_draft(
+    State(app): State<Shared>,
+    Path(id): Path<String>,
+    b: Bytes,
+) -> Result<Json<Value>, ConsoleError> {
+    let DraftWalletBody { wallet } = draft_body(&b)?;
+    let wallet = wallet.trim().to_string();
+    if !wallet_address_form(&wallet) {
+        return Err(ConsoleError::new(
+            400,
+            "bad_wallet",
+            "not a wallet address of this console's networks",
+        ));
+    }
+    let lookup = id.clone();
+    let draft = with_drafts(&app, move |s| s.get(&lookup).cloned().ok_or_else(no_draft)).await?;
+    // The same wallet again marks the draft's revision as signed: the owner signed its change.
+    let relink = draft.wallet.as_deref() == Some(wallet.as_str());
+    if draft.wallet.is_some() && !relink {
+        return Err(classify(draft_signed()));
+    }
+    // The wallet must be this owner's, on the host, under the draft's policy.
+    let (addr, policy) = (wallet.clone(), draft.policy_id.clone());
+    owner_action(&app, move |app| {
+        let w = owned_view(app, &addr)?;
+        if w["config"]["policy_id"].as_str() != Some(policy.as_str()) {
+            return Err(refuse(
+                409,
+                "policy_mismatch",
+                format!("this wallet runs another policy than {policy}"),
+            ));
+        }
+        Ok(())
+    })
+    .await?;
+    let d = with_drafts(&app, move |s| {
+        let mut d = s.get(&id).cloned().ok_or_else(no_draft)?;
+        match &d.wallet {
+            Some(w) if *w == wallet => {
+                d.signed_revision = Some(d.revision);
+                s.put(d.clone())?;
+                return Ok(d);
+            }
+            Some(_) => return Err(draft_signed()),
+            None => {}
+        }
+        if s.linked_to(&wallet).is_some() {
+            return Err(refuse(
+                409,
+                "wallet_linked",
+                "another policy is already linked to this wallet",
+            ));
+        }
+        d.wallet = Some(wallet);
+        d.signed_revision = Some(d.revision);
+        d.updated_at = drafts::rfc3339(crate::now());
+        s.put(d.clone())?;
+        Ok(d)
+    })
+    .await?;
+    Ok(draft_json(d))
+}
+
+async fn delete_draft(
+    State(app): State<Shared>,
+    Path(id): Path<String>,
+    b: Bytes,
+) -> Result<Json<Value>, ConsoleError> {
+    let EmptyBody {} = draft_body(&b)?;
+    with_drafts(&app, move |s| {
+        let d = s.get(&id).ok_or_else(no_draft)?;
+        if d.wallet.is_some() {
+            return Err(draft_signed());
+        }
+        s.remove(&id)?;
+        Ok(())
+    })
+    .await?;
+    Ok(Json(json!({ "deleted": true })))
+}
+
 /// `amount_zec=<decimal>` or nothing; an empty or zero amount is none.
 fn funding_amount(query: Option<&str>) -> Result<Option<u64>, ConsoleError> {
     let mut amount = None;
@@ -1281,6 +1537,11 @@ pub async fn serve(
         .with_context(|| format!("bind {addr}"))?;
     let bound = listener.local_addr()?;
     let pk = owner.public().to_hex();
+    // Drafts are never worth a console that does not start: an unreadable store starts empty.
+    let drafts = DraftStore::load(&keys.dir).unwrap_or_else(|e| {
+        eprintln!("drafts: {e:#}; starting with no drafts");
+        DraftStore::empty(&keys.dir)
+    });
     let app = Arc::new(App {
         host,
         keys,
@@ -1289,6 +1550,7 @@ pub async fn serve(
         guard: Guard::for_addr(bound),
         owner_lock: Mutex::new(()),
         session: Mutex::new(None),
+        drafts: Mutex::new(drafts),
     });
     println!("owner console on http://{bound}/ for owner key {pk}; Ctrl+C stops it");
     axum::serve(listener, router(app))
@@ -1518,6 +1780,13 @@ mod tests {
             guard: guard_v4(),
             owner_lock: Mutex::new(()),
             session: Mutex::new(None),
+            drafts: Mutex::new(
+                DraftStore::load(
+                    &std::env::temp_dir()
+                        .join(format!("azc-console-drafts-{}", crate::new_request_id())),
+                )
+                .unwrap(),
+            ),
         });
         (app, owner)
     }
@@ -1552,7 +1821,7 @@ mod tests {
                 .unwrap()
                 .contains("frame-ancestors 'none'")
         );
-        assert!(v.as_str().unwrap().contains("Allowit owner console"));
+        assert!(v.as_str().unwrap().contains("<title>Allowit</title>"));
 
         let r = axum::http::Request::builder()
             .uri("/")
@@ -1688,6 +1957,7 @@ mod tests {
 
     fn test_app_in(keys: Keystore) -> (Shared, KeyPair) {
         let owner = KeyPair::generate();
+        let drafts = DraftStore::load(&keys.dir).unwrap();
         let app = Arc::new(App {
             host: HostClient::new("http://127.0.0.1:9"),
             keys,
@@ -1696,6 +1966,7 @@ mod tests {
             guard: guard_v4(),
             owner_lock: Mutex::new(()),
             session: Mutex::new(None),
+            drafts: Mutex::new(drafts),
         });
         (app, owner)
     }
@@ -2276,6 +2547,7 @@ mod tests {
             guard: guard_v4(),
             owner_lock: Mutex::new(()),
             session: Mutex::new(None),
+            drafts: Mutex::new(DraftStore::load(&keys.dir).unwrap()),
         });
 
         let (s, _, setup) = send(&app, get("/owner/setup")).await;
@@ -2406,5 +2678,367 @@ mod tests {
             (StatusCode::OK, json!(format!("zcash:{addr}")))
         );
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    const SELLER: &str = "tmYqqGpKMJFwTj7SqfDHkPyuJry9jCcH6p4";
+    const EXAMPLES: [&str; 3] = [
+        "Pay the research supplier at most 0.002 per payment and 0.01 per day, only to tmYqqGpKMJFwTj7SqfDHkPyuJry9jCcH6p4",
+        "Pay our approved vendors up to 0.005 ZEC per invoice and 0.02 a day",
+        "Swap up to 0.01 ZEC a day",
+    ];
+
+    fn text_body(text: &str) -> String {
+        json!({ "text": text }).to_string()
+    }
+
+    #[tokio::test]
+    async fn drafts_are_created_refined_linked_and_deleted() {
+        let keys = temp_store("drafts");
+        let (app, _) = test_app_in(keys.clone());
+        let (s, _, v) = send(&app, get("/owner/drafts")).await;
+        assert_eq!((s, v), (StatusCode::OK, json!({ "drafts": [] })));
+
+        let (s, _, v) = send(&app, post_json("/owner/drafts", &text_body(EXAMPLES[0]))).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        let d = v["draft"].clone();
+        let id = d["id"].as_str().unwrap().to_string();
+        assert_eq!(d["policy_id"], "reports");
+        assert_eq!(d["revision"], 1);
+        assert_eq!(d["params"]["report_limit"], 200_000);
+        assert_eq!(d["params"]["evidence_sellers"], json!([SELLER]));
+        assert_eq!(d["wallet"], Value::Null);
+        assert_eq!(d["conversation"][0]["role"], "owner");
+        assert_eq!(d["conversation"][1]["role"], "allowit");
+        assert!(d["workflow"].as_array().unwrap().len() >= 6);
+
+        let (_, _, v2) = send(&app, post_json("/owner/drafts", &text_body(EXAMPLES[2]))).await;
+        let id2 = v2["draft"]["id"].as_str().unwrap().to_string();
+
+        let (s, _, v) = send(
+            &app,
+            post_json(
+                &format!("/owner/drafts/{id}/messages"),
+                &text_body("Make it 0.1 in total"),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(v["draft"]["revision"], 2);
+        assert_eq!(v["draft"]["params"]["lifetime_spending_limit"], 10_000_000);
+        assert_eq!(v["draft"]["params"]["report_limit"], 200_000);
+        assert_eq!(v["draft"]["conversation"].as_array().unwrap().len(), 4);
+
+        // Newest first: the refined draft was changed last.
+        let (_, _, l) = send(&app, get("/owner/drafts")).await;
+        let ids: Vec<&str> = l["drafts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids.len(), 2);
+        assert!(ids.contains(&id.as_str()) && ids.contains(&id2.as_str()));
+
+        let (s, _, g) = send(&app, get(&format!("/owner/drafts/{id}"))).await;
+        assert_eq!(
+            (s, g["draft"]["revision"].clone()),
+            (StatusCode::OK, json!(2))
+        );
+
+        // The store survives a restart of the console.
+        let (again, _) = test_app_in(keys.clone());
+        let (_, _, g2) = send(&again, get(&format!("/owner/drafts/{id}"))).await;
+        assert_eq!(g2, g);
+
+        let link = |w: &str| json!({ "wallet": w }).to_string();
+        let (s, _, v) = send(
+            &app,
+            post_json(&format!("/owner/drafts/{id}/wallet"), &link("t1abc")),
+        )
+        .await;
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (StatusCode::BAD_REQUEST, Some("bad_wallet"))
+        );
+        // A link is checked with the host (see the real-host test); here the draft is linked in
+        // the store, as a link leaves it.
+        {
+            let mut store = app.drafts.lock().unwrap();
+            let mut d = store.get(&id).unwrap().clone();
+            d.wallet = Some(SELLER.into());
+            store.put(d).unwrap();
+        }
+        let other = TAddress::P2pkh([7u8; 20]).encode(&network::REGTEST);
+        let (s, _, v) = send(
+            &app,
+            post_json(&format!("/owner/drafts/{id}/wallet"), &link(&other)),
+        )
+        .await;
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (StatusCode::CONFLICT, Some("draft_signed"))
+        );
+        // Linking the same wallet again checks it with the host, which this test does not run.
+        let (s, _, _) = send(
+            &app,
+            post_json(&format!("/owner/drafts/{id}/wallet"), &link(SELLER)),
+        )
+        .await;
+        assert!(s.is_server_error(), "{s}");
+        let (s, _, v) = send(&app, post_json(&format!("/owner/drafts/{id}/delete"), "{}")).await;
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (StatusCode::CONFLICT, Some("draft_signed"))
+        );
+
+        let (s, _, v) = send(&app, post_json(&format!("/owner/drafts/{id2}/delete"), "")).await;
+        assert_eq!((s, v), (StatusCode::OK, json!({ "deleted": true })));
+        let (s, _, v) = send(&app, get(&format!("/owner/drafts/{id2}"))).await;
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (StatusCode::NOT_FOUND, Some("no_draft"))
+        );
+        let (_, _, l) = send(&test_app_in(keys.clone()).0, get("/owner/drafts")).await;
+        assert_eq!(l["drafts"].as_array().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(keys.dir.parent().unwrap());
+    }
+
+    #[tokio::test]
+    async fn draft_requests_are_checked() {
+        let keys = temp_store("drafts-bad");
+        let (app, _) = test_app_in(keys.clone());
+        for bad in [
+            text_body(""),
+            text_body("   "),
+            text_body(&"a".repeat(2001)),
+        ] {
+            let (s, _, v) = send(&app, post_json("/owner/drafts", &bad)).await;
+            assert_eq!(
+                (s, v["error"].as_str()),
+                (StatusCode::BAD_REQUEST, Some("bad_text"))
+            );
+        }
+        let long = format!("Swap {}", "a".repeat(1995));
+        let (s, _, _) = send(&app, post_json("/owner/drafts", &text_body(&long))).await;
+        assert_eq!(s, StatusCode::OK);
+        // Text that says nothing the console reads makes no draft.
+        for unclear in ["hi", &"a".repeat(2000), "What can my agent spend today?"] {
+            let (s, _, v) = send(&app, post_json("/owner/drafts", &text_body(unclear))).await;
+            assert_eq!(
+                (s, v["error"].as_str()),
+                (StatusCode::UNPROCESSABLE_ENTITY, Some("not_understood"))
+            );
+        }
+        let (_, _, l) = send(&app, get("/owner/drafts")).await;
+        assert_eq!(l["drafts"].as_array().unwrap().len(), 1);
+        for bad in [r#"{"text":"x","policy":"swaps"}"#, "{}", "not json"] {
+            let (s, _, v) = send(&app, post_json("/owner/drafts", bad)).await;
+            assert_eq!(
+                (s, v["error"].as_str()),
+                (StatusCode::BAD_REQUEST, Some("bad_body")),
+                "{bad}"
+            );
+        }
+        let big = text_body(&"\\u0000".repeat(3000));
+        let (s, _, _) = send(&app, post_json("/owner/drafts", &big)).await;
+        assert_eq!(s, StatusCode::PAYLOAD_TOO_LARGE);
+        for path in [
+            "/owner/drafts/d_00000000/messages",
+            "/owner/drafts/nope/messages",
+        ] {
+            let (s, _, v) = send(&app, post_json(path, &text_body("hello"))).await;
+            assert_eq!(
+                (s, v["error"].as_str()),
+                (StatusCode::NOT_FOUND, Some("no_draft"))
+            );
+        }
+        let (s, _, v) = send(&app, post_json("/owner/drafts/d_00000000/delete", "{}")).await;
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (StatusCode::NOT_FOUND, Some("no_draft"))
+        );
+        let (s, _, v) = send(
+            &app,
+            post_json(
+                "/owner/drafts/d_00000000/wallet",
+                r#"{"wallet":"x","extra":1}"#,
+            ),
+        )
+        .await;
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (StatusCode::BAD_REQUEST, Some("bad_body"))
+        );
+        // The console's guards hold for drafts: JSON from its own page only.
+        let r = req("POST", "/owner/drafts")
+            .header(header::CONTENT_TYPE, "text/plain")
+            .body(Body::from(text_body("hi")))
+            .unwrap();
+        assert_eq!(send(&app, r).await.0, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        let r = req("POST", "/owner/drafts")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ORIGIN, "http://evil.example")
+            .body(Body::from(text_body("hi")))
+            .unwrap();
+        assert_eq!(send(&app, r).await.0, StatusCode::FORBIDDEN);
+        let _ = std::fs::remove_dir_all(keys.dir.parent().unwrap());
+    }
+
+    /// Each example draft's parameters create a wallet unchanged, through `POST /owner/wallets`
+    /// against a host served in this process: the host checks the parameters' keys and types
+    /// against the policy source. The signed wallet is then linked to its draft.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn draft_params_create_wallets_against_a_real_host() {
+        use allowit_zcash_host::{
+            Engine, EngineConfig,
+            evidence::{FixedMarketplace, StubModel, StubScores},
+            store::Store,
+        };
+        let keys = temp_store("drafts-host");
+        let root = keys.dir.parent().unwrap().to_path_buf();
+        let engine = Engine::new(
+            EngineConfig::regtest(),
+            KeyPair::generate(),
+            Arc::new(allowit_zcash::chain::MemoryChain::new(1)),
+            Store::open(&root.join("host")).unwrap(),
+            Box::new(FixedMarketplace(vec![])),
+            Box::new(StubModel(StubScores::scenario())),
+        );
+        let host_app = allowit_zcash_host::api::router(Arc::new(Mutex::new(engine)));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, host_app).await.unwrap() });
+        let app = Arc::new(App {
+            host: HostClient::new(&url),
+            keys: keys.clone(),
+            rpc: "http://127.0.0.1:9".into(),
+            owner: KeyPair::generate(),
+            guard: guard_v4(),
+            owner_lock: Mutex::new(()),
+            session: Mutex::new(None),
+            drafts: Mutex::new(DraftStore::load(&keys.dir).unwrap()),
+        });
+        let (s, _, a) = send(&app, post_json("/owner/agents", r#"{"name":"agent"}"#)).await;
+        assert_eq!(s, StatusCode::OK, "{a}");
+        let info = app.host.info().unwrap();
+        let mut linked: Option<Value> = None;
+        for (text, policy) in EXAMPLES.iter().zip(["reports", "invoices", "swaps"]) {
+            let (_, _, v) = send(&app, post_json("/owner/drafts", &text_body(text))).await;
+            let d = v["draft"].clone();
+            assert_eq!(d["policy_id"], policy);
+            let hash = info["policies"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["id"] == policy)
+                .unwrap()["hash"]
+                .clone();
+            let body = json!({ "policy_id": d["policy_id"], "source_hash": hash,
+                "params": d["params"], "custody": "t", "agent": { "name": "agent" } });
+            let (s, _, w) = send(&app, post_json("/owner/wallets", &body.to_string())).await;
+            assert_eq!(s, StatusCode::OK, "{policy}: {w}");
+            let id = d["id"].as_str().unwrap();
+            let link = |id: &str, w: &Value| {
+                post_json(
+                    &format!("/owner/drafts/{id}/wallet"),
+                    &json!({ "wallet": w }).to_string(),
+                )
+            };
+            // A wallet the owner does not have is refused, and so is one of another policy.
+            let (s, _, v) = send(&app, link(id, &json!(SELLER))).await;
+            assert!(s.is_client_error() || s.is_server_error(), "{s} {v}");
+            if let Some(prev) = &linked {
+                let (s, _, v) = send(&app, link(id, &prev["address"])).await;
+                assert_eq!(
+                    (s, v["error"].as_str()),
+                    (StatusCode::CONFLICT, Some("policy_mismatch")),
+                    "{v}"
+                );
+            }
+            let (s, _, l) = send(&app, link(id, &w["address"])).await;
+            assert_eq!(s, StatusCode::OK, "{l}");
+            assert_eq!(l["draft"]["wallet"], w["address"]);
+            // A second draft of the same policy cannot take the same wallet.
+            let (_, _, v2) = send(&app, post_json("/owner/drafts", &text_body(text))).await;
+            let id2 = v2["draft"]["id"].as_str().unwrap();
+            let (s, _, v) = send(&app, link(id2, &w["address"])).await;
+            assert_eq!(
+                (s, v["error"].as_str()),
+                (StatusCode::CONFLICT, Some("wallet_linked")),
+                "{v}"
+            );
+            linked = Some(w);
+        }
+
+        // A message to a signed policy proposes a change, from the rules its wallet holds; the
+        // owner signs it with the wallet's parameters endpoint.
+        let w = linked.unwrap();
+        let addr = w["address"].as_str().unwrap().to_string();
+        let (_, _, l) = send(&app, get("/owner/drafts")).await;
+        let signed = l["drafts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["wallet"] == w["address"])
+            .unwrap()
+            .clone();
+        let id = signed["id"].as_str().unwrap();
+        let (s, _, v) = send(
+            &app,
+            post_json(
+                &format!("/owner/drafts/{id}/messages"),
+                &text_body("Make it 0.03 a day"),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        let proposal = v["draft"].clone();
+        assert_eq!(proposal["wallet"], w["address"]);
+        assert_eq!(proposal["policy_id"], "swaps");
+        assert_eq!(proposal["params"]["daily_spending_limit"], 3_000_000);
+        let (s, _, v) = send(
+            &app,
+            post_json(
+                &format!("/owner/wallets/{addr}/params"),
+                &json!({ "params": proposal["params"], "base_version": w["version"] }).to_string(),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        let (_, _, v) = send(&app, get(&format!("/api/wallets/{addr}"))).await;
+        assert_eq!(v["config"]["params"]["daily_spending_limit"], 3_000_000);
+        assert_eq!(proposal["signed_revision"], 1);
+        assert_eq!(proposal["revision"], 2);
+        // The signed change is marked on the draft by linking the same wallet again.
+        let (s, _, v) = send(
+            &app,
+            post_json(
+                &format!("/owner/drafts/{id}/wallet"),
+                &json!({ "wallet": addr }).to_string(),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(v["draft"]["signed_revision"], 2);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A Custody Z wallet's address, an Orchard-only unified address, can be linked to its draft.
+    #[test]
+    fn a_draft_links_transparent_and_shielded_wallets() {
+        let (zp, _, _) = allowit_zcash_shielded::profile::ZProfile::for_owner(
+            &network::REGTEST,
+            &KeyPair::generate(),
+            KeyPair::generate().public(),
+            KeyPair::generate().public(),
+            0,
+            1,
+        )
+        .unwrap();
+        assert!(wallet_address_form(&zp.address), "{}", zp.address);
+        assert!(wallet_address_form(SELLER));
+        assert!(!wallet_address_form("t1abc"));
+        assert!(!wallet_address_form(&format!("{}x", zp.address)));
+        assert!(!wallet_address_form(""));
     }
 }

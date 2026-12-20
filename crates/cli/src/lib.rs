@@ -37,6 +37,7 @@ use frost_core::keys::KeyPackage;
 use serde_json::{Map, Value, json};
 
 pub mod console;
+pub mod drafts;
 pub mod zip321;
 
 /// Where the local keys and wallet profiles live.

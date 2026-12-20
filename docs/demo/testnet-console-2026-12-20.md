@@ -22,3 +22,14 @@ as it would on the agent's own machine. Custody T only: the console marks Custod
 Every transaction above is final on the testnet (blocks 4,765,252 to 4,765,267). Found on the way: after payments the
 Funding line still said "Received" for the current balance; fixed in the next commit, which also cuts the console
 down to a client's flow (checked on the testnet the same day: create, fund, close).
+
+## The Allowit-style console, from plain words (same day, later)
+
+| Step | Where | What happened | Transaction |
+|---|---|---|---|
+| Sign in | console | "Sign in with your wallet", network Zcash Testnet, the owner key `tmPx…KUBj7` | |
+| New policy | console | One sentence: "Let my agent buy research reports about Zcash adoption, at most 0.002 ZEC each and 0.006 a day, only from tmYqq…, for 14 days". The draft: policy `reports`, 0.002 ZEC per report, 0.006 ZEC a day, 0.05 ZEC in total (said in a note), the seller's address, topic "Zcash adoption", end 2027-01-03 | |
+| Review and sign | console | The agent's pasted key; the dialog lists every value; Sign and create: wallet `t2EDWPsJi1EJSSsPHENmTvbPWesXr1SGzrL`, version 1 | |
+| Funding | console | Allowance 0.01, the ZIP-321 QR code, "Get test coins" sent 0.01 TAZ; the banner then showed 0.01 ZEC | |
+| Change in words | console | "Only reports about vault risk": the reply and "Changes to sign" (topic Zcash adoption → vault risk); Sign and save, revision 2 | |
+| Paid report | agent's store | `azc call …/reports/vault-risk-q4 --max-price 0.002`: allowed, 0.001 TAZ to the seller; History shows "Payment · Sent · 0.001 ZEC" with the explorer link | [`85ff0146…f7b9e4`](https://testnet.zcashexplorer.app/transactions/85ff0146831b80bbeda6b4bc273bfda5138d71788e4b8f9bb6b813721bf7b9e4) |

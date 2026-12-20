@@ -58,11 +58,14 @@ held for the owner. The owner's own key can always take the funds back without t
   ([record of 2026-12-20](docs/scenarios/2026-12-20-regtest-custody-z.md)).
 - A seven-act narrated demo (`localnet/demo.ps1`) ends with "All checks passed"
   ([run of 2026-12-18](docs/demo/run-2026-12-18.md)), and an owner console in the browser (`azc console`).
-- The owner's whole path runs in the console with buttons, after the Allowit app's setup guide: choose Custody T or
-  Z and a policy, set its parameters, paste the agent's public key, review and sign, fund the wallet from a Zcash
-  wallet with a ZIP-321 payment request and its QR code (on Regtest: from the local faucet), hand the agent its
-  prompt line, then approve, watch, pause, withdraw and close. The agent makes its own key with `azc agent setup` and
-  reads its steps with `azc agent help <wallet>`. Checked in the browser on Regtest for both custodies
+- The owner's whole path runs in the console, laid out like the Allowit app: sign in with the owner key on the
+  chosen network (Zcash Testnet, or Regtest locally), then write what the agent may do in plain words ("buy research
+  reports about vault risk, at most 0.002 ZEC each and 0.006 a day, only from tm…"). The console turns the text into a
+  draft policy with its limits and approved addresses and answers in plain words; the owner refines it in the same
+  conversation, reviews and signs. Funding is a mandate: the owner scans the ZIP-321 QR code once from their Zcash
+  wallet to put in an allowance, and the agent then pays within the limits without a scan per payment. A later
+  change ("change the topic to audits") is shown as old → new and signed again. Pause, withdraw and close stay one
+  click. The agent makes its own key with `azc agent setup` and reads its steps with `azc agent help <wallet>`
   ([plan Z14](docs/plan/Z14.md)).
 
 **Main use case.** An agent buys a research report from a seller that answers HTTP 402 Payment Required. The agent
@@ -241,8 +244,8 @@ $seller = (Invoke-RestMethod http://127.0.0.1:8402/catalog)[0].pay_to
 & $azc console --owner owner                       # the owner console on http://127.0.0.1:8403
 ```
 
-The same path with buttons: start the services, make an owner key (`& $azc keys new owner`) and open the console.
-"New wallet" walks through the setup guide; the agent side is one command on the agent's machine:
+The same path in the browser: start the services, make an owner key (`& $azc keys new owner`) and open the console.
+"New policy" takes the owner's words; the agent side is one command on the agent's machine:
 
 ```powershell
 & $azc agent setup                                 # the agent's key; prints the public key to give the owner
@@ -267,7 +270,9 @@ server's share travels sealed to the host. Details: [architecture, Custody Z](do
 
 The owner's whole path in the console also ran on the testnet: create, fund by the faucet key, the agent's paid
 report, a denied payment, pause, resume, withdraw and close, each transaction on a public explorer
-([record](docs/demo/testnet-console-2026-12-20.md)).
+([record](docs/demo/testnet-console-2026-12-20.md)). The Allowit-style console then ran the same path from plain
+words on the testnet: a draft from one sentence, signed, funded with 0.01 TAZ, its topic changed in the conversation
+and signed again, and the agent's paid report (txid `85ff0146831b80bbeda6b4bc273bfda5138d71788e4b8f9bb6b813721bf7b9e4`).
 
 The owner's steps (test coins, the node's sync, the run) are in [the testnet report](docs/spikes/testnet.md#what-the-owner-does).
 In short:
@@ -338,6 +343,9 @@ set ([spike S2](docs/spikes/S2-custody-z.md)).
 - The console runs on the owner's machine with the owner key in a local file; a hosted console with keys in the
   browser or a wallet is not built. For Custody Z the agent's share is handed over as a file (see
   [security model](docs/security.md#handing-the-agent-its-key-share-custody-z)).
+- The owner's words become a policy through a fixed, rule-based reader (amounts, limits, addresses, topic, end
+  date), not a language model; text it cannot read gets a request to rephrase, and every value is shown before
+  signing.
 - Every key is a plain hex file under `localnet/data/`. Test keys only; never use a mainnet key.
 
 ## 7. Existing work & AI assistance
@@ -345,7 +353,7 @@ set ([spike S2](docs/spikes/S2-custody-z.md)).
 **Pre-event work.** Most of the project was built on 17–18 December 2026, before the event opened on 19 December;
 the event allows prior work. Done during the event (19–20 December): the switch to the Zcash Foundation's FROST
 ciphersuite, the console's on-chain privacy panel, the owner's setup path in the console (new wallet, ZIP-321
-funding QR, agent hand-over), the threat model, this README, the narrated video and the re-recorded scenario runs. The repository's history starts with a single import commit dated 20 December 2026
+funding QR, agent hand-over), the Allowit-style console with policies drafted from plain words, the threat model, this README, the narrated video and the re-recorded scenario runs. The repository's history starts with a single import commit dated 20 December 2026
 (00:07, UTC+5), so it does not show the earlier steps; the plan, the spike reports and the scenario records under
 `docs/` carry the dates of the work itself.
 
